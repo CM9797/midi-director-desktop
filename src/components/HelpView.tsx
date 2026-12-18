@@ -1,15 +1,25 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
   HelpCircle,
+  KeyRound,
   Loader2,
   MessageSquare,
   Search,
   Send,
+  Sparkles,
+  WifiOff,
+  X,
 } from 'lucide-react';
-import { ShowProfile } from '../types/midi';
+import { AiAssistantSettingsSnapshot, ShowProfile } from '../types/midi';
+import {
+  AssistantBoothContext,
+  buildOfflineBoothAnswer,
+} from '../utils/offlineBoothKnowledge';
 
 interface HelpViewProps {
   activeProfile: ShowProfile;
@@ -31,7 +41,7 @@ const FAQ_ITEMS: FaqItem[] = [
     question:
       'How do I connect Prime (iPad) and Presenter (Local PC) to trigger my local lighting app at the same time?',
     answer:
-      'Open Patchbay & Setup in Simple Setup mode. First pick "Prime by WorshipTools (iPad)" on the left and check "Local Lighting Software" (plus any Wi-Fi lighting desk) on the right. Next click "Presenter by WorshipTools" on the left and check "Local Lighting Software" too. MIDI Director merges both automatically with zero packet collisions—click "Test All Senders Simultaneously" to verify.',
+      'Open Patchbay & Setup in Simple Setup mode. First pick "Prime by WorshipTools (iPad)" on the left and check "Midi Director Out" (or Local Lighting Software) on the right. Next click "Presenter by WorshipTools" on the left and check the same lighting output too. MIDI Director merges both automatically with zero packet collisions—click "Test All Senders Simultaneously" to verify.',
   },
   {
     id: 'faq-simple-vs-pro',
@@ -87,7 +97,7 @@ const FAQ_ITEMS: FaqItem[] = [
     topic: '5-Pin DIN & USB',
     question: 'How do I handle physical 5-Pin DIN interfaces and USB-MIDI controllers together?',
     answer:
-      'Open Local, DIN & USB and click "Auto-Detect Plugged-In USB & DIN MIDI" to enumerate OS Web MIDI devices, or add custom 5-Pin DIN ports manually with low-latency soft MIDI Thru and Active Sensing filtering enabled. Physical ports appear right alongside virtual loopback and network peers in the Pro Matrix.',
+      'Open Local, DIN & USB and click "Auto-Detect Plugged-In USB & DIN MIDI" to enumerate OS MIDI devices, or add custom 5-Pin DIN ports manually with low-latency soft MIDI Thru and Active Sensing filtering enabled. Physical ports appear right alongside virtual loopback and network peers in the Pro Matrix.',
   },
   {
     id: 'faq-msc-translators',
@@ -100,17 +110,19 @@ const FAQ_ITEMS: FaqItem[] = [
 ];
 
 const STARTER_PROMPTS = [
-  'How do I route Prime on iPad and Presenter on my PC to my lighting software?',
-  'How do I send a locked preset to my church AV client?',
+  'How do I route Prime on iPad and Presenter on my PC to QLC+?',
+  'How do I connect an iPad over Wi-Fi rtpMIDI?',
   'Why should I strip MIDI Clock before sending to my FOH audio console?',
-  'How do I connect a 5-Pin DIN keyboard and Bluetooth pedal at the same time?',
+  'How do I send a locked preset to my church AV client?',
 ];
 
 interface ChatMsg {
   id: string;
   role: 'user' | 'assistant';
   text: string;
-  isError?: boolean;
+  mode?: 'gemini' | 'offline';
+  badge?: string;
+  notice?: string;
 }
 
 export const HelpView: React.FC<HelpViewProps> = ({ activeProfile }) => {
@@ -118,16 +130,41 @@ export const HelpView: React.FC<HelpViewProps> = ({ activeProfile }) => {
   const [levelFilter, setLevelFilter] = useState<'All' | 'Beginner' | 'Pro Engineer'>('All');
   const [openFaqId, setOpenFaqId] = useState<string>(FAQ_ITEMS[0].id);
 
-  // AI Assistant state (100% cloud-processed via /api/assistant — zero local PC CPU load)
+  // Desktop AI Assistant settings (Electron IPC -> %APPDATA%/MidiDirector/settings.json)
+  const [isElectronDesktop, setIsElectronDesktop] = useState(false);
+  const [aiSettings, setAiSettings] = useState<AiAssistantSettingsSnapshot>({
+    hasApiKey: false,
+    maskedKey: '',
+    source: 'none',
+    model: 'gemini-2.5-flash',
+  });
+  const [apiKeyPanelOpen, setApiKeyPanelOpen] = useState(false);
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [savingKey, setSavingKey] = useState(false);
+  const [keyFeedback, setKeyFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // AI Assistant conversation state
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
       id: 'welcome',
       role: 'assistant',
-      text: `Hi! I'm the MIDI Director Assistant. I can see your active "${activeProfile.name}" setup (${activeProfile.ports.length} ports, ${activeProfile.routes.filter((r) => r.enabled).length} routes). Ask me anything—from simple volunteer hookups to Dante VLAN, 5-Pin DIN, MSC hex cues, or client handoffs.`,
+      text: `Hi! I'm the MIDI Director Assistant. I can see your active "${activeProfile.name}" setup (${activeProfile.ports.length} ports, ${activeProfile.routes.filter((r) => r.enabled).length} routes). Ask me anything—I work with both live Gemini AI (once you add a free API key) and built-in Offline Booth Knowledge Mode when your booth PC has no internet.`,
+      mode: 'offline',
+      badge: 'Ready',
     },
   ]);
+
+  useEffect(() => {
+    const api = window.midiDirectorAPI || window.midiDirectorDesktop;
+    if (api?.isElectron) {
+      setIsElectronDesktop(true);
+      api.getAiSettings?.().then((settings) => {
+        if (settings) setAiSettings(settings);
+      });
+    }
+  }, []);
 
   const filteredFaqs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -141,6 +178,71 @@ export const HelpView: React.FC<HelpViewProps> = ({ activeProfile }) => {
       );
     });
   }, [levelFilter, searchQuery]);
+
+  const handleSaveApiKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setKeyFeedback(null);
+    const trimmed = apiKeyInput.trim();
+    const api = window.midiDirectorAPI || window.midiDirectorDesktop;
+
+    if (!api?.setAiApiKey) {
+      setKeyFeedback({
+        ok: true,
+        text: 'API key saving to %APPDATA%\\MidiDirector\\settings.json activates inside the installed Windows desktop app. Built-in Offline Booth Mode works right here too.',
+      });
+      return;
+    }
+
+    setSavingKey(true);
+    try {
+      const updated = await api.setAiApiKey(trimmed);
+      setAiSettings({
+        hasApiKey: updated.hasApiKey,
+        maskedKey: updated.maskedKey,
+        source: updated.source,
+        model: updated.model || 'gemini-2.5-flash',
+        settingsFilePath: updated.settingsFilePath,
+      });
+      setApiKeyInput('');
+      setKeyFeedback({
+        ok: true,
+        text: trimmed
+          ? `Saved Gemini API key (${updated.maskedKey}) locally to %APPDATA%\\MidiDirector\\settings.json.`
+          : 'Cleared saved Gemini API key — using built-in Offline Booth Knowledge Mode.',
+      });
+    } catch {
+      setKeyFeedback({
+        ok: false,
+        text: 'Could not save API key right now. Offline Booth Knowledge Mode remains active.',
+      });
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const handleClearApiKey = async () => {
+    setKeyFeedback(null);
+    const api = window.midiDirectorAPI || window.midiDirectorDesktop;
+    if (!api?.setAiApiKey) return;
+    setSavingKey(true);
+    try {
+      const updated = await api.setAiApiKey('');
+      setAiSettings({
+        hasApiKey: updated.hasApiKey,
+        maskedKey: updated.maskedKey,
+        source: updated.source,
+        model: updated.model || 'gemini-2.5-flash',
+        settingsFilePath: updated.settingsFilePath,
+      });
+      setApiKeyInput('');
+      setKeyFeedback({
+        ok: true,
+        text: 'Removed saved API key. Switched to built-in Offline Booth Knowledge Mode.',
+      });
+    } finally {
+      setSavingKey(false);
+    }
+  };
 
   const askAssistant = async (promptText: string) => {
     const trimmed = promptText.trim();
@@ -157,69 +259,77 @@ export const HelpView: React.FC<HelpViewProps> = ({ activeProfile }) => {
     setQuestion('');
     setLoading(true);
 
-    try {
-      const boothContext = {
-        profileName: activeProfile.name,
-        portsCount: activeProfile.ports.length,
-        activeRoutesCount: activeProfile.routes.filter((r) => r.enabled).length,
-        portSummary: activeProfile.ports.map((p) => `${p.shortName} (${p.transport})`),
-        routeSummary: activeProfile.routes
-          .filter((r) => r.enabled)
-          .slice(0, 14)
-          .map((r) => {
-            const s = activeProfile.ports.find((p) => p.id === r.sourceId)?.shortName || r.sourceId;
-            const d =
-              activeProfile.ports.find((p) => p.id === r.destinationId)?.shortName ||
-              r.destinationId;
-            return `${s} -> ${d}`;
-          }),
-      };
-
-      const response = await fetch('/api/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question: trimmed,
-          history: nextHistory
-            .filter((m) => !m.isError)
-            .slice(-6)
-            .map((m) => ({ role: m.role, text: m.text })),
-          boothContext,
+    const boothContext: AssistantBoothContext = {
+      profileName: activeProfile.name,
+      portsCount: activeProfile.ports.length,
+      activeRoutesCount: activeProfile.routes.filter((r) => r.enabled).length,
+      portSummary: activeProfile.ports.map((p) => `${p.shortName} (${p.transport})`),
+      routeSummary: activeProfile.routes
+        .filter((r) => r.enabled)
+        .slice(0, 14)
+        .map((r) => {
+          const s = activeProfile.ports.find((p) => p.id === r.sourceId)?.shortName || r.sourceId;
+          const d =
+            activeProfile.ports.find((p) => p.id === r.destinationId)?.shortName || r.destinationId;
+          return `${s} -> ${d}`;
         }),
-      });
+    };
 
-      const data = (await response.json()) as { answer?: string; error?: string };
+    try {
+      const api = window.midiDirectorAPI || window.midiDirectorDesktop;
 
-      if (!response.ok || !data.answer) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `err-${Date.now()}`,
-            role: 'assistant',
-            text:
-              data.error ||
-              'Unable to reach the AI assistant right now. Check Settings > Secrets if the API key needs attention.',
-            isError: true,
-          },
-        ]);
-      } else {
+      // Primary Desktop Path: Direct Electron IPC -> main.js (@google/genai + offline fallback)
+      // Zero relative /api/... fetch() calls, eliminating HTTP 405 Method Not Allowed errors.
+      if (api?.askAssistant) {
+        const reply = await api.askAssistant({
+          message: trimmed,
+          history: nextHistory.slice(-6).map((m) => ({ role: m.role, text: m.text })),
+          boothContext,
+        });
+
         setMessages((prev) => [
           ...prev,
           {
             id: `a-${Date.now()}`,
             role: 'assistant',
-            text: data.answer!,
+            text: reply.answer,
+            mode: reply.mode,
+            badge:
+              reply.mode === 'gemini'
+                ? `Gemini (${reply.model || 'gemini-2.5-flash'})`
+                : `Offline Booth Mode${reply.matchedTopic ? ` · ${reply.matchedTopic}` : ''}`,
+            notice: reply.notice,
           },
         ]);
+        return;
       }
-    } catch {
+
+      // Standalone Browser / Offline Fallback: Built-in local booth knowledge responder
+      const offline = buildOfflineBoothAnswer(trimmed, boothContext);
       setMessages((prev) => [
         ...prev,
         {
-          id: `err-${Date.now()}`,
+          id: `a-${Date.now()}`,
           role: 'assistant',
-          text: 'Network error reaching the AI assistant endpoint. Your local MIDI routing continues unaffected.',
-          isError: true,
+          text: offline.answer,
+          mode: 'offline',
+          badge: `Offline Booth Mode · ${offline.matchedTopic}`,
+          notice:
+            'Running built-in Offline Booth Knowledge Mode (add your free Google AI Studio key in the Windows desktop app for live Gemini 2.5 Flash answers).',
+        },
+      ]);
+    } catch {
+      // Never show an angry error during a live church/theater service — fall back cleanly
+      const offline = buildOfflineBoothAnswer(trimmed, boothContext);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          text: offline.answer,
+          mode: 'offline',
+          badge: `Offline Booth Mode · ${offline.matchedTopic}`,
+          notice: 'Switched seamlessly to built-in Offline Booth Knowledge Mode.',
         },
       ]);
     } finally {
@@ -229,7 +339,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ activeProfile }) => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    askAssistant(question);
+    void askAssistant(question);
   };
 
   return (
@@ -240,8 +350,8 @@ export const HelpView: React.FC<HelpViewProps> = ({ activeProfile }) => {
         </h1>
         <p className="mt-1 text-sm text-slate-400 max-w-2xl">
           Step-by-step answers for both first-time booth volunteers and veteran AV integration
-          engineers. The AI assistant runs completely off-machine so it adds zero CPU load to your
-          booth PC.
+          engineers. Runs via Google Gemini when online and automatically switches to built-in
+          Offline Booth Knowledge Mode whenever no key or internet connection is present.
         </p>
       </div>
 
@@ -329,46 +439,177 @@ export const HelpView: React.FC<HelpViewProps> = ({ activeProfile }) => {
           </div>
         </section>
 
-        {/* Right: Context-Aware Cloud AI Assistant */}
+        {/* Right: Context-Aware Desktop Gemini + Offline Booth Assistant */}
         <section className="lg:col-span-6 rounded-xl border border-slate-800 bg-surface flex flex-col overflow-hidden">
-          <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
-            <div className="flex items-center gap-2">
-              <MessageSquare className="h-4 w-4 text-cyan-400" />
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-5 py-4">
+            <div className="flex items-center gap-2.5">
+              <MessageSquare className="h-4 w-4 text-cyan-400 shrink-0" />
               <div>
                 <h2 className="font-display text-base font-semibold text-slate-100">
                   MIDI Director AI Assistant
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Reads your active booth setup · Runs remotely with 0% local CPU usage
+                  {aiSettings.hasApiKey
+                    ? `Gemini 2.5 Flash ready (${aiSettings.maskedKey}) · Live booth aware`
+                    : 'Offline Booth Knowledge Mode active · Add optional free Gemini API key'}
                 </p>
               </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setApiKeyPanelOpen((v) => !v);
+                setKeyFeedback(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                aiSettings.hasApiKey
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                  : 'border-slate-700 bg-well text-slate-200 hover:border-cyan-500/60 hover:text-cyan-300'
+              }`}
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>{aiSettings.hasApiKey ? 'API Key Saved' : 'API Key'}</span>
+            </button>
           </div>
 
+          {/* Collapsible Gemini API Key Settings Drawer */}
+          {apiKeyPanelOpen && (
+            <form
+              onSubmit={handleSaveApiKey}
+              className="border-b border-slate-800 bg-canvas px-5 py-4 space-y-3"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-slate-100">
+                    Google Gemini API Key (Optional — Free Tier Supported)
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-400 leading-relaxed">
+                    Stored locally in{' '}
+                    <code className="font-mono text-slate-300">
+                      %APPDATA%\MidiDirector\settings.json
+                    </code>{' '}
+                    on this Windows PC. Leave blank to keep using built-in Offline Booth Knowledge
+                    Mode with zero internet required.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setApiKeyPanelOpen(false)}
+                  aria-label="Close API key panel"
+                  className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="password"
+                  value={apiKeyInput}
+                  onChange={(e) => setApiKeyInput(e.target.value)}
+                  placeholder={
+                    aiSettings.hasApiKey
+                      ? `Current key: ${aiSettings.maskedKey} (paste new key to replace)`
+                      : 'Paste your Google AI Studio key (AIza...)'
+                  }
+                  autoComplete="off"
+                  className="flex-1 rounded-lg border border-slate-700 bg-well px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={savingKey}
+                  className="rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  {savingKey ? 'Saving...' : 'Save Key'}
+                </button>
+                {aiSettings.hasApiKey && isElectronDesktop && (
+                  <button
+                    type="button"
+                    onClick={handleClearApiKey}
+                    disabled={savingKey}
+                    className="rounded-lg border border-slate-700 bg-well px-3 py-2 text-xs font-medium text-slate-300 hover:border-rose-500/50 hover:text-rose-300 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-cyan-400 hover:text-cyan-300"
+                >
+                  <span>Get a free Gemini API key at Google AI Studio</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+                {aiSettings.hasApiKey && (
+                  <span className="inline-flex items-center gap-1 text-emerald-300">
+                    <CheckCircle2 className="h-3 w-3" />
+                    <span>
+                      Active ({aiSettings.source === 'env' ? 'Environment' : 'settings.json'})
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              {keyFeedback && (
+                <p
+                  className={`text-[11px] ${
+                    keyFeedback.ok ? 'text-emerald-300' : 'text-amber-300'
+                  }`}
+                >
+                  {keyFeedback.text}
+                </p>
+              )}
+            </form>
+          )}
+
           {/* Conversation Window */}
-          <div className="p-5 space-y-3.5 max-h-[400px] overflow-y-auto">
+          <div className="p-5 space-y-3.5 max-h-[420px] overflow-y-auto">
             {messages.map((msg) => (
               <div
                 key={msg.id}
                 className={`rounded-lg border px-4 py-3 text-xs leading-relaxed whitespace-pre-wrap ${
                   msg.role === 'user'
                     ? 'ml-8 border-cyan-500/40 bg-cyan-500/10 text-slate-100'
-                    : msg.isError
-                    ? 'mr-6 border-rose-500/40 bg-rose-500/10 text-rose-200'
-                    : 'mr-6 border-slate-800 bg-well text-slate-200'
+                    : 'mr-4 border-slate-800 bg-well text-slate-200'
                 }`}
               >
-                <p className="text-[11px] font-medium text-slate-500 mb-1">
-                  {msg.role === 'user' ? 'You' : 'MIDI Director Assistant'}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <p className="text-[11px] font-medium text-slate-400">
+                    {msg.role === 'user' ? 'You' : 'MIDI Director Assistant'}
+                  </p>
+                  {msg.role === 'assistant' && msg.badge && (
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10px] font-mono ${
+                        msg.mode === 'gemini' ? 'text-emerald-300' : 'text-cyan-300/90'
+                      }`}
+                    >
+                      {msg.mode === 'gemini' ? (
+                        <Sparkles className="h-3 w-3" />
+                      ) : (
+                        <WifiOff className="h-3 w-3" />
+                      )}
+                      <span>{msg.badge}</span>
+                    </span>
+                  )}
+                </div>
                 {msg.text}
+                {msg.notice && (
+                  <p className="mt-2 border-t border-slate-800/90 pt-2 text-[11px] text-slate-400">
+                    {msg.notice}
+                  </p>
+                )}
               </div>
             ))}
 
             {loading && (
-              <div className="mr-6 flex items-center gap-2 rounded-lg border border-slate-800 bg-well px-4 py-3 text-xs text-slate-400">
+              <div className="mr-4 flex items-center gap-2 rounded-lg border border-slate-800 bg-well px-4 py-3 text-xs text-slate-400">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />
-                <span>Analyzing your routing setup...</span>
+                <span>Analyzing your active booth setup...</span>
               </div>
             )}
           </div>
@@ -380,7 +621,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ activeProfile }) => {
                 key={sp}
                 type="button"
                 disabled={loading}
-                onClick={() => askAssistant(sp)}
+                onClick={() => void askAssistant(sp)}
                 className="rounded-md border border-slate-800 bg-well px-2.5 py-1 text-[11px] text-slate-300 hover:border-cyan-500/50 hover:text-cyan-300 transition-colors text-left disabled:opacity-50"
               >
                 {sp}
@@ -398,7 +639,7 @@ export const HelpView: React.FC<HelpViewProps> = ({ activeProfile }) => {
               value={question}
               disabled={loading}
               onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Ask how to route an iPad, Dante mixer, lighting cue, or client preset..."
+              placeholder="Ask how to route an iPad, merge into QLC+, strip MIDI Clock, or lock presets..."
               className="flex-1 rounded-lg border border-slate-700/80 bg-canvas px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-50"
             />
             <button

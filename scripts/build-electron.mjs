@@ -20,6 +20,7 @@ const sharedConfig = {
   external: [
     'electron',
     'electron-updater',
+    '@google/genai',
     'koffi',
     'ws',
     'jzz',

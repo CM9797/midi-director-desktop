@@ -17,11 +17,16 @@ import http from 'http';
 import { performance } from 'perf_hooks';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
+import { GoogleGenAI } from '@google/genai';
 import { desktopMidiBackend } from './midiBackend.js';
 import { getLocalLanInfo } from './lanUtils.js';
 import { attachRemoteWebSocketServer, sanitizeLabel } from './remoteWsServer.js';
 import { rtpMidiBridge } from './rtpMidiBridge.js';
 import { detectRunningBoothApps } from './appRecognition.js';
+import {
+  AssistantBoothContext,
+  buildOfflineBoothAnswer,
+} from '../src/utils/offlineBoothKnowledge.js';
 import {
   EngineMacroCue,
   EnginePatchRoute,
@@ -32,6 +37,47 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const BOOTH_ASSISTANT_MODEL = 'gemini-2.5-flash';
+
+const BOOTH_ASSISTANT_SYSTEM_INSTRUCTION = `You are the built-in MIDI Director AI Assistant for live church, theater, concert, and broadcast AV booths running on Windows.
+
+You help both first-time church volunteers (Simple Setup) and veteran AV integration engineers (Pro Matrix) configure and troubleshoot:
+- MIDI Director's native Windows virtual MIDI ports ("Midi Director Out" -> MIDI Input in QLC+/ProPresenter/DAWs; "Midi Director In" <- MIDI Output from Presenter/DAWs) powered by teVirtualMIDI64.dll (and loopMIDI fallback)
+- Wi-Fi rtpMIDI & Bonjour auto-discovery (UDP 5004) for connecting iPads running WorshipTools Prime, MultiTracks Playback, TouchOSC, or Macs
+- Merging multiple senders (e.g., Prime on iPad + WorshipTools Presenter / ProPresenter on local PC) into QLC+ or hardware lighting consoles with zero packet collisions
+- Stripping MIDI Clock (F8) and Active Sensing before FOH audio consoles (Yamaha, Behringer X32/Wing, Allen & Heath SQ/Avantis, DiGiCo)
+- 5-Pin DIN, USB-MIDI, Bluetooth LE MIDI pedals, Dante (VLAN 20, UDP 5006), NDI (VLAN 30, UDP 5961), OSC UDP rules, MSC hex cues, and MIDI-OX style translation rules
+- Loopback Storm Protection, MIDI Panic (CC 123 / CC 120), Show Lock PINs, Client Preset handoffs (.mididirector.json), and local Wi-Fi Stage Remotes (port 8080)
+
+Guidelines:
+- Always read and reference the user's live active booth configuration (connected ports and active routes) when provided.
+- Give clear, concise, step-by-step instructions tailored to MIDI Director's exact tabs and controls.
+- Keep responses practical, calm, and structured with short bullet points or numbered steps suitable for a live production booth.`;
+
+interface DesktopAssistantRequest {
+  message?: string;
+  question?: string;
+  history?: { role: 'user' | 'assistant'; text: string }[];
+  boothContext?: AssistantBoothContext;
+}
+
+interface DesktopAssistantResponse {
+  ok: boolean;
+  answer: string;
+  mode: 'gemini' | 'offline';
+  model?: string;
+  reason?: 'no-api-key' | 'invalid-api-key' | 'rate-limited' | 'offline-network';
+  notice?: string;
+  matchedTopic?: string;
+}
+
+function maskGeminiApiKey(key: string): string {
+  const trimmed = key.trim();
+  if (!trimmed) return '';
+  if (trimmed.length <= 8) return '••••••••';
+  return `${trimmed.slice(0, 4)}••••••${trimmed.slice(-4)}`;
+}
 
 interface ElectronTraySettings {
   launchMinimizedOnStartup: boolean;
@@ -353,6 +399,7 @@ async function startBuiltInDesktopServer(options: {
   remoteWsPort: number;
   presetsFilePath: string;
   getVirtualMidiStatus?: () => VirtualMidiStatusPayload;
+  onAskAssistant?: (payload: DesktopAssistantRequest) => Promise<DesktopAssistantResponse>;
 }): Promise<{ server: http.Server; port: number }> {
   const distDir = fs.existsSync(path.resolve(__dirname, '../dist'))
     ? path.resolve(__dirname, '../dist')
@@ -518,6 +565,26 @@ async function startBuiltInDesktopServer(options: {
         return;
       }
 
+      // 3B. AI Assistant fallback route (prevents HTTP 405 if accessed via built-in HTTP server)
+      if (method === 'POST' && pathname === '/api/assistant') {
+        const body = (await readJsonBody(req)) as DesktopAssistantRequest;
+        if (options.onAskAssistant) {
+          const reply = await options.onAskAssistant(body);
+          sendJsonResponse(res, 200, reply);
+          return;
+        }
+        const prompt = (body?.message || body?.question || '').trim();
+        const offline = buildOfflineBoothAnswer(prompt, body?.boothContext);
+        sendJsonResponse(res, 200, {
+          ok: true,
+          answer: offline.answer,
+          mode: 'offline',
+          reason: 'no-api-key',
+          matchedTopic: offline.matchedTopic,
+        });
+        return;
+      }
+
       // 4. Static SPA asset serving from dist/ (supports /, /mobile, /?mode=mobile, PWA manifest/SW)
       if (method !== 'GET' && method !== 'HEAD') {
         sendJsonResponse(res, 405, { error: 'Method not allowed.' });
@@ -580,15 +647,13 @@ async function startBuiltInDesktopServer(options: {
 
 // =============================================================================
 // Native Windows WinMM Virtual MIDI Port Engine (`VirtualMidiDriver` via `koffi`)
-// Automatically spawns two system-wide Windows WinMM virtual MIDI ports:
-//   1. "Midi Director Out" (visible as a standard MIDI Input in QLC+, Presenter, DAWs)
-//   2. "Midi Director In"  (visible as a standard MIDI Output in Windows booth apps)
+// Loads C:\Windows\System32\teVirtualMIDI64.dll first (fallback to resources/drivers/)
+// and spawns two system-wide Windows WinMM virtual MIDI ports on startup:
+//   1. "Midi Director Out" (MIDI Input inside QLC+, Presenter, FL Studio, Ableton)
+//   2. "Midi Director In"  (MIDI Output inside Windows booth apps)
 // =============================================================================
-const TE_VM_FLAGS_PARSE_RX = 1;
-const TE_VM_FLAGS_PARSE_TX = 2;
-const TE_VM_FLAGS_INSTANTIATE_RX_ONLY = 4;
-const TE_VM_FLAGS_INSTANTIATE_TX_ONLY = 8;
 const TE_VM_MAX_SYSEX_LENGTH = 65535;
+const TE_VM_DEFAULT_FLAGS = 1; // TE_VM_FLAGS_PARSE_RX
 
 const TE_VM_OUT_PORT_ID = 'tevm-midi-director-out';
 const TE_VM_IN_PORT_ID = 'tevm-midi-director-in';
@@ -596,6 +661,15 @@ const TE_VM_OUT_PORT_NAME = 'Midi Director Out';
 const TE_VM_IN_PORT_NAME = 'Midi Director In';
 
 type VirtualDriverStatus = 'active' | 'missing_dll' | 'driver_not_installed';
+
+interface VirtualPortDiagnostic {
+  id: string;
+  name: string;
+  direction: 'input' | 'output' | 'duplex';
+  created: boolean;
+  handleStatus: 'NON-NULL' | 'NULL';
+  detail: string;
+}
 
 interface VirtualMidiStatusPayload {
   virtualDriverStatus: VirtualDriverStatus;
@@ -611,6 +685,7 @@ interface VirtualMidiStatusPayload {
     direction: 'input' | 'output' | 'duplex';
     connected: boolean;
   }[];
+  portDiagnostics: VirtualPortDiagnostic[];
 }
 
 interface TeVirtualMidiPortHandle {
@@ -618,54 +693,45 @@ interface TeVirtualMidiPortHandle {
   name: string;
   direction: 'input' | 'output' | 'duplex';
   handle: unknown;
-  callbackPtr: unknown | null;
 }
 
 class VirtualMidiDriver {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private koffi: any = null;
+  private virtualMIDICreatePortEx2: any = null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private callbackProto: any = null;
-  private virtualMIDICreatePortEx2:
-    | ((
-        portName: string,
-        callback: unknown,
-        dwCallbackInstance: number,
-        maxSysexLength: number,
-        flags: number
-      ) => unknown)
-    | null = null;
-  private virtualMIDISendData:
-    | ((midiPort: unknown, midiDataBytes: Uint8Array, length: number) => boolean)
-    | null = null;
-  private virtualMIDIClosePort: ((midiPort: unknown) => void) | null = null;
+  private virtualMIDISendData: any = null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private virtualMIDIGetData: any = null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private virtualMIDIClosePort: any = null;
 
   private ports = new Map<string, TeVirtualMidiPortHandle>();
+  private portDiagnostics: VirtualPortDiagnostic[] = [];
   private status: VirtualDriverStatus = 'missing_dll';
   private driverLoaded = false;
   private driverVersion = '';
   private dllPath: string | null = null;
   private fallbackNote = '';
+  private closing = false;
 
   /**
-   * Dynamically resolves teVirtualMIDI64.dll in exact priority order:
-   *   1. path.join(process.resourcesPath, 'drivers', 'teVirtualMIDI64.dll')   (packaged production app)
-   *   2. path.join(__dirname, 'resources', 'drivers', 'teVirtualMIDI64.dll')  (development mode)
-   *      (+ ../resources/drivers/teVirtualMIDI64.dll when running compiled dist-electron/main.js)
-   *   3. path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'teVirtualMIDI64.dll') (system driver)
+   * Resolves teVirtualMIDI64.dll in exact priority order:
+   *   1. C:\Windows\System32\teVirtualMIDI64.dll (system-installed WinMM kernel bridge FIRST)
+   *   2. path.join(process.resourcesPath, 'drivers', 'teVirtualMIDI64.dll') (packaged fallback)
+   *   3. path.join(__dirname, 'resources', 'drivers', 'teVirtualMIDI64.dll') / ../resources/drivers/ (dev fallback)
    */
   resolveDllPath(): string | null {
-    const resourcesRoot = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
     const winRoot = process.env.SystemRoot || 'C:\\Windows';
+    const resourcesRoot = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
 
     const candidates = [
-      // Priority 1: Packaged production app (extraResources -> resources/drivers)
+      // Priority 1: System-installed driver in C:\Windows\System32
+      path.join(winRoot, 'System32', 'teVirtualMIDI64.dll'),
+      // Priority 2: Packaged production app fallback (process.resourcesPath/drivers/)
       ...(resourcesRoot ? [path.join(resourcesRoot, 'drivers', 'teVirtualMIDI64.dll')] : []),
-      // Priority 2: Local development mode
+      // Priority 3: Local development mode fallback
       path.join(__dirname, 'resources', 'drivers', 'teVirtualMIDI64.dll'),
       path.resolve(__dirname, '../resources/drivers/teVirtualMIDI64.dll'),
-      // Priority 3: System-installed Windows driver
-      path.join(winRoot, 'System32', 'teVirtualMIDI64.dll'),
     ];
 
     for (const candidate of candidates) {
@@ -695,12 +761,63 @@ class VirtualMidiDriver {
         direction: p.direction,
         connected: true,
       })),
+      portDiagnostics: this.portDiagnostics,
     };
+  }
+
+  /**
+   * Non-blocking async background reader loop using koffi's worker-thread `.async(...)`
+   * on `virtualMIDIGetData` so incoming MIDI frames from local Windows apps on
+   * "Midi Director In" enter the unified routing/merge engine without blocking Electron's main thread.
+   */
+  private startAsyncRxLoop(
+    portHandle: unknown,
+    onIncomingMidi: (portId: string, portName: string, bytes: number[]) => void
+  ) {
+    if (!this.virtualMIDIGetData || typeof this.virtualMIDIGetData.async !== 'function') {
+      return;
+    }
+
+    const readNext = () => {
+      if (this.closing || this.status !== 'active') return;
+      const rxBuffer = new Uint8Array(TE_VM_MAX_SYSEX_LENGTH);
+      const rxLength = new Uint32Array([TE_VM_MAX_SYSEX_LENGTH]);
+
+      try {
+        this.virtualMIDIGetData.async(
+          portHandle,
+          rxBuffer,
+          rxLength,
+          (err: unknown, ok: boolean) => {
+            if (this.closing) return;
+            if (!err && ok) {
+              const count = Number(rxLength[0]) || 0;
+              if (count > 0 && count <= TE_VM_MAX_SYSEX_LENGTH) {
+                const bytes = Array.from(rxBuffer.subarray(0, count), (b) => b & 0xff);
+                try {
+                  onIncomingMidi(TE_VM_IN_PORT_ID, TE_VM_IN_PORT_NAME, bytes);
+                } catch {
+                  // Keep RX loop alive on handler errors
+                }
+              }
+              setImmediate(readNext);
+            }
+          }
+        );
+      } catch {
+        // Stop cleanly if handle closed
+      }
+    };
+
+    setImmediate(readNext);
   }
 
   async init(
     onIncomingMidi: (portId: string, portName: string, bytes: number[]) => void
   ): Promise<VirtualMidiStatusPayload> {
+    this.closing = false;
+    this.portDiagnostics = [];
+
     if (process.platform !== 'win32') {
       this.status = 'missing_dll';
       this.driverLoaded = false;
@@ -718,7 +835,25 @@ class VirtualMidiDriver {
       this.status = 'missing_dll';
       this.driverLoaded = false;
       this.fallbackNote =
-        'teVirtualMIDI64.dll was not found in resources/drivers or C:\\Windows\\System32. Falling back safely to existing loopMIDI / hardware MIDI ports via jzz.';
+        'teVirtualMIDI64.dll was not found in C:\\Windows\\System32 or resources/drivers/. Falling back safely to existing loopMIDI / hardware MIDI ports via jzz.';
+      this.portDiagnostics = [
+        {
+          id: TE_VM_OUT_PORT_ID,
+          name: TE_VM_OUT_PORT_NAME,
+          direction: 'output',
+          created: false,
+          handleStatus: 'NULL',
+          detail: 'DLL not found — skipped port creation',
+        },
+        {
+          id: TE_VM_IN_PORT_ID,
+          name: TE_VM_IN_PORT_NAME,
+          direction: 'input',
+          created: false,
+          handleStatus: 'NULL',
+          detail: 'DLL not found — skipped port creation',
+        },
+      ];
       console.warn(`[VirtualMidiDriver] ${this.fallbackNote}`);
       desktopMidiBackend.scanPortsSilently();
       return this.getStatus();
@@ -735,29 +870,28 @@ class VirtualMidiDriver {
 
       const lib = koffi.load(resolvedPath);
 
-      // Bind exact teVirtualMIDI64.dll WinMM C signatures via koffi
-      const callbackProto = koffi.proto(
-        'void __stdcall LPVM_MIDI_DATA_CB(void *midiPort, uint8_t *midiDataBytes, uint32_t length, uintptr_t dwCallbackInstance)'
-      );
+      // Exact __stdcall and UTF-16 wide-string (str16) WinMM C signatures for teVirtualMIDI64.dll
       const virtualMIDICreatePortEx2 = lib.func(
-        'void * __stdcall virtualMIDICreatePortEx2(const char16_t *portName, LPVM_MIDI_DATA_CB *callback, uintptr_t dwCallbackInstance, uint32_t maxSysexLength, uint32_t flags)'
+        'void* __stdcall virtualMIDICreatePortEx2(str16 portName, void* callback, uintptr_t dwCallbackInstance, uint32_t maxSysexLength, uint32_t flags)'
       );
       const virtualMIDISendData = lib.func(
-        'bool __stdcall virtualMIDISendData(void *midiPort, const uint8_t *midiDataBytes, uint32_t length)'
+        'bool __stdcall virtualMIDISendData(void* midiPort, uint8_t* midiDataBytes, uint32_t length)'
       );
-      const virtualMIDIClosePort = lib.func('void __stdcall virtualMIDIClosePort(void *midiPort)');
+      const virtualMIDIGetData = lib.func(
+        'bool __stdcall virtualMIDIGetData(void* midiPort, uint8_t* midiDataBytes, uint32_t* length)'
+      );
+      const virtualMIDIClosePort = lib.func('void __stdcall virtualMIDIClosePort(void* midiPort)');
 
-      this.koffi = koffi;
-      this.callbackProto = callbackProto;
       this.virtualMIDICreatePortEx2 = virtualMIDICreatePortEx2;
       this.virtualMIDISendData = virtualMIDISendData;
+      this.virtualMIDIGetData = virtualMIDIGetData;
       this.virtualMIDIClosePort = virtualMIDIClosePort;
       this.driverLoaded = true;
 
       // Optional driver version probe
       try {
         const virtualMIDIGetVersion = lib.func(
-          'const char16_t * __stdcall virtualMIDIGetVersion(uint16_t *major, uint16_t *minor, uint16_t *release, uint16_t *build)'
+          'str16 __stdcall virtualMIDIGetVersion(uint16_t* major, uint16_t* minor, uint16_t* release, uint16_t* build)'
         );
         const maj = new Uint16Array(1);
         const min = new Uint16Array(1);
@@ -772,14 +906,13 @@ class VirtualMidiDriver {
         this.driverVersion = 'loaded';
       }
 
-      // 1. Spawn "Midi Director Out"
-      // Appears as a standard MIDI Input inside QLC+, WorshipTools Presenter, FL Studio, Ableton, etc.
+      // 1. Spawn "Midi Director Out" with (portName, null, 0, 65535, 1)
       const outHandle = virtualMIDICreatePortEx2(
         TE_VM_OUT_PORT_NAME,
         null,
         0,
         TE_VM_MAX_SYSEX_LENGTH,
-        TE_VM_FLAGS_PARSE_TX | TE_VM_FLAGS_INSTANTIATE_TX_ONLY
+        TE_VM_DEFAULT_FLAGS
       );
       if (outHandle) {
         this.ports.set(TE_VM_OUT_PORT_ID, {
@@ -787,7 +920,6 @@ class VirtualMidiDriver {
           name: TE_VM_OUT_PORT_NAME,
           direction: 'output',
           handle: outHandle,
-          callbackPtr: null,
         });
         desktopMidiBackend.registerNativeVirtualEndpoint(
           {
@@ -798,32 +930,34 @@ class VirtualMidiDriver {
           },
           (bytes) => this.sendData(TE_VM_OUT_PORT_ID, bytes).sent
         );
+        this.portDiagnostics.push({
+          id: TE_VM_OUT_PORT_ID,
+          name: TE_VM_OUT_PORT_NAME,
+          direction: 'output',
+          created: true,
+          handleStatus: 'NON-NULL',
+          detail: 'WinMM handle created — visible as MIDI Input in QLC+, Presenter, FL Studio & Ableton',
+        });
+        console.info(`[VirtualMidiDriver] "${TE_VM_OUT_PORT_NAME}" handle: NON-NULL (active)`);
+      } else {
+        this.portDiagnostics.push({
+          id: TE_VM_OUT_PORT_ID,
+          name: TE_VM_OUT_PORT_NAME,
+          direction: 'output',
+          created: false,
+          handleStatus: 'NULL',
+          detail: 'virtualMIDICreatePortEx2 returned NULL (kernel driver not running or port name already in use)',
+        });
+        console.warn(`[VirtualMidiDriver] "${TE_VM_OUT_PORT_NAME}" handle: NULL`);
       }
 
-      // 2. Spawn "Midi Director In"
-      // Appears as a standard MIDI Output in all Windows MIDI software so external apps route into Midi Director.
-      const rxCallbackPtr = koffi.register(
-        (_midiPort: unknown, midiDataPtr: unknown, length: number) => {
-          if (!midiDataPtr || !length || length <= 0 || length > TE_VM_MAX_SYSEX_LENGTH) return;
-          try {
-            const decoded = koffi.decode(midiDataPtr, 'uint8', length) as Uint8Array | number[];
-            const bytes = Array.from(decoded, (b) => Number(b) & 0xff);
-            if (bytes.length > 0) {
-              onIncomingMidi(TE_VM_IN_PORT_ID, TE_VM_IN_PORT_NAME, bytes);
-            }
-          } catch {
-            // Keep FFI callback resilient against malformed frames
-          }
-        },
-        koffi.pointer(callbackProto)
-      );
-
+      // 2. Spawn "Midi Director In" with (portName, null, 0, 65535, 1)
       const inHandle = virtualMIDICreatePortEx2(
         TE_VM_IN_PORT_NAME,
-        rxCallbackPtr,
+        null,
         0,
         TE_VM_MAX_SYSEX_LENGTH,
-        TE_VM_FLAGS_PARSE_RX | TE_VM_FLAGS_INSTANTIATE_RX_ONLY
+        TE_VM_DEFAULT_FLAGS
       );
       if (inHandle) {
         this.ports.set(TE_VM_IN_PORT_ID, {
@@ -831,7 +965,6 @@ class VirtualMidiDriver {
           name: TE_VM_IN_PORT_NAME,
           direction: 'input',
           handle: inHandle,
-          callbackPtr: rxCallbackPtr,
         });
         desktopMidiBackend.registerNativeVirtualEndpoint({
           id: TE_VM_IN_PORT_ID,
@@ -839,24 +972,40 @@ class VirtualMidiDriver {
           shortName: TE_VM_IN_PORT_NAME,
           direction: 'input',
         });
+        this.portDiagnostics.push({
+          id: TE_VM_IN_PORT_ID,
+          name: TE_VM_IN_PORT_NAME,
+          direction: 'input',
+          created: true,
+          handleStatus: 'NON-NULL',
+          detail: 'WinMM handle created — visible as MIDI Output in Windows apps (async RX active)',
+        });
+        console.info(`[VirtualMidiDriver] "${TE_VM_IN_PORT_NAME}" handle: NON-NULL (active)`);
       } else {
-        try {
-          koffi.unregister(rxCallbackPtr);
-        } catch {
-          // ignore
-        }
+        this.portDiagnostics.push({
+          id: TE_VM_IN_PORT_ID,
+          name: TE_VM_IN_PORT_NAME,
+          direction: 'input',
+          created: false,
+          handleStatus: 'NULL',
+          detail: 'virtualMIDICreatePortEx2 returned NULL (kernel driver not running or port name already in use)',
+        });
+        console.warn(`[VirtualMidiDriver] "${TE_VM_IN_PORT_NAME}" handle: NULL`);
       }
 
       if (this.ports.size > 0) {
         this.status = 'active';
         this.fallbackNote = '';
+        if (inHandle) {
+          this.startAsyncRxLoop(inHandle, onIncomingMidi);
+        }
         console.info(
-          `[VirtualMidiDriver] Active (${this.driverVersion}) via ${resolvedPath} — spawned "${TE_VM_OUT_PORT_NAME}" & "${TE_VM_IN_PORT_NAME}".`
+          `[VirtualMidiDriver] Active (${this.driverVersion}) via ${resolvedPath} — ${this.ports.size}/2 WinMM virtual ports spawned.`
         );
       } else {
         this.status = 'driver_not_installed';
         this.fallbackNote =
-          'teVirtualMIDI64.dll was found, but the Windows teVirtualMIDI kernel driver is not initialized. Re-run Midi Director Setup.exe (or teVirtualMIDISetup.exe) or use existing loopMIDI ports via jzz.';
+          'teVirtualMIDI64.dll loaded, but virtualMIDICreatePortEx2 returned NULL for both ports. Ensure the teVirtualMIDI Windows kernel driver is installed (teVirtualMIDISetup.exe) or use existing loopMIDI ports via jzz.';
         console.warn(`[VirtualMidiDriver] ${this.fallbackNote}`);
         desktopMidiBackend.scanPortsSilently();
       }
@@ -865,6 +1014,24 @@ class VirtualMidiDriver {
       this.status = 'driver_not_installed';
       this.driverLoaded = false;
       this.fallbackNote = `teVirtualMIDI kernel driver could not be initialized (${msg}). Falling back safely to existing loopMIDI / hardware MIDI ports via jzz.`;
+      this.portDiagnostics = [
+        {
+          id: TE_VM_OUT_PORT_ID,
+          name: TE_VM_OUT_PORT_NAME,
+          direction: 'output',
+          created: false,
+          handleStatus: 'NULL',
+          detail: `Initialization error: ${msg}`,
+        },
+        {
+          id: TE_VM_IN_PORT_ID,
+          name: TE_VM_IN_PORT_NAME,
+          direction: 'input',
+          created: false,
+          handleStatus: 'NULL',
+          detail: `Initialization error: ${msg}`,
+        },
+      ];
       console.warn(`[VirtualMidiDriver] ${this.fallbackNote}`);
       desktopMidiBackend.scanPortsSilently();
     }
@@ -915,6 +1082,7 @@ class VirtualMidiDriver {
   }
 
   closeAll() {
+    this.closing = true;
     for (const entry of this.ports.values()) {
       try {
         if (entry.handle && this.virtualMIDIClosePort) {
@@ -922,13 +1090,6 @@ class VirtualMidiDriver {
         }
       } catch {
         // ignore close errors on shutdown
-      }
-      try {
-        if (entry.callbackPtr && this.koffi) {
-          this.koffi.unregister(entry.callbackPtr);
-        }
-      } catch {
-        // ignore callback cleanup errors
       }
     }
     this.ports.clear();
@@ -1037,12 +1198,28 @@ async function bootElectronDesktop() {
   });
 
   const virtualMidiDriver = new VirtualMidiDriver();
+  let updateStartupTimer: ReturnType<typeof setTimeout> | null = null;
+  let updateIntervalTimer: ReturnType<typeof setInterval> | null = null;
+  let immediateInstallTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // Clean shutdown: release virtualMIDIClosePort handles + jzz + rtpMIDI + OSC + ws sockets
+  // Clean shutdown: release virtualMIDIClosePort handles + jzz + rtpMIDI + OSC + ws sockets + timers
   const cleanupBeforeQuit = () => {
     isQuitting = true;
     if (cleanupCompleted) return;
     cleanupCompleted = true;
+
+    if (updateStartupTimer) {
+      clearTimeout(updateStartupTimer);
+      updateStartupTimer = null;
+    }
+    if (updateIntervalTimer) {
+      clearInterval(updateIntervalTimer);
+      updateIntervalTimer = null;
+    }
+    if (immediateInstallTimer) {
+      clearTimeout(immediateInstallTimer);
+      immediateInstallTimer = null;
+    }
 
     unifiedRoutingEngine.setVirtualMidiSender(null);
     virtualMidiDriver.closeAll();
@@ -1177,12 +1354,171 @@ async function bootElectronDesktop() {
     process.env.MIDI_DIRECTOR_EMBEDDED_SERVER !== '1' &&
     (await probeLocalServerPort(activeServerPort));
 
+  const appSettingsFile = path.join(midiDirectorDataDir, 'settings.json');
+
+  const readSettingsFileSafe = (): Record<string, unknown> => {
+    try {
+      if (fs.existsSync(appSettingsFile)) {
+        const parsed = JSON.parse(fs.readFileSync(appSettingsFile, 'utf8'));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      }
+    } catch {
+      // ignore corrupted settings file
+    }
+    return {};
+  };
+
+  const writeSettingsFileSafe = (patch: Record<string, unknown>) => {
+    fs.mkdirSync(midiDirectorDataDir, { recursive: true });
+    const existing = readSettingsFileSafe();
+    const next: Record<string, unknown> = {
+      ...existing,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    const tmp = `${appSettingsFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
+    fs.renameSync(tmp, appSettingsFile);
+  };
+
+  const resolveSavedGeminiApiKey = (): { key: string; source: 'settings' | 'env' | 'none' } => {
+    const settingsObj = readSettingsFileSafe();
+    const savedKey = typeof settingsObj.geminiApiKey === 'string' ? settingsObj.geminiApiKey.trim() : '';
+    if (savedKey) return { key: savedKey, source: 'settings' };
+    const envKey = typeof process.env.GEMINI_API_KEY === 'string' ? process.env.GEMINI_API_KEY.trim() : '';
+    if (envKey) return { key: envKey, source: 'env' };
+    return { key: '', source: 'none' };
+  };
+
+  const getAiSettingsPayload = () => {
+    const resolved = resolveSavedGeminiApiKey();
+    return {
+      hasApiKey: Boolean(resolved.key),
+      maskedKey: maskGeminiApiKey(resolved.key),
+      source: resolved.source,
+      model: BOOTH_ASSISTANT_MODEL,
+      settingsFilePath: appSettingsFile,
+    };
+  };
+
+  const askDesktopAiAssistant = async (
+    payload: DesktopAssistantRequest
+  ): Promise<DesktopAssistantResponse> => {
+    const userMessage = String(payload?.message || payload?.question || '').trim();
+    if (!userMessage) {
+      return {
+        ok: true,
+        answer: 'Enter a question about your MIDI devices, QLC+, rtpMIDI, or presets and I will help right away.',
+        mode: 'offline',
+      };
+    }
+
+    const { key: apiKey } = resolveSavedGeminiApiKey();
+    if (!apiKey) {
+      const offline = buildOfflineBoothAnswer(userMessage, payload?.boothContext);
+      return {
+        ok: true,
+        answer: offline.answer,
+        mode: 'offline',
+        reason: 'no-api-key',
+        matchedTopic: offline.matchedTopic,
+        notice:
+          'Offline Booth Knowledge Mode — paste a free Google AI Studio API key anytime for live Gemini 2.5 Flash answers.',
+      };
+    }
+
+    try {
+      const ctx = payload?.boothContext;
+      const contextLines = ctx
+        ? [
+            `Active Show Profile: ${ctx.profileName || 'Unknown'}`,
+            `Connected Ports (${ctx.portsCount ?? ctx.portSummary?.length ?? 0}): ${(ctx.portSummary || []).join(', ') || 'None'}`,
+            `Active Routes (${ctx.activeRoutesCount ?? ctx.routeSummary?.length ?? 0}): ${(ctx.routeSummary || []).join('; ') || 'None'}`,
+          ].join('\n')
+        : '';
+
+      const priorTurns = Array.isArray(payload?.history) ? payload.history.slice(-6) : [];
+      const transcript = priorTurns
+        .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text}`)
+        .join('\n');
+
+      const promptText = [
+        contextLines ? `Current Live Booth Setup:\n${contextLines}\n` : '',
+        transcript ? `Recent Conversation:\n${transcript}\n` : '',
+        `User Question: ${userMessage}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const response = await ai.models.generateContent({
+        model: BOOTH_ASSISTANT_MODEL,
+        contents: promptText,
+        config: {
+          systemInstruction: BOOTH_ASSISTANT_SYSTEM_INSTRUCTION,
+        },
+      });
+
+      const answer = response.text?.trim();
+      if (!answer) {
+        const offline = buildOfflineBoothAnswer(userMessage, payload?.boothContext);
+        return {
+          ok: true,
+          answer: offline.answer,
+          mode: 'offline',
+          reason: 'offline-network',
+          matchedTopic: offline.matchedTopic,
+          notice: 'Gemini returned an empty response — answered using built-in Offline Booth Knowledge Mode.',
+        };
+      }
+
+      return {
+        ok: true,
+        answer,
+        mode: 'gemini',
+        model: BOOTH_ASSISTANT_MODEL,
+      };
+    } catch (err: unknown) {
+      const raw = err instanceof Error ? err.message : String(err || '');
+      const lower = raw.toLowerCase();
+      const isAuthErr =
+        lower.includes('api_key') ||
+        lower.includes('api key') ||
+        lower.includes('401') ||
+        lower.includes('403') ||
+        lower.includes('permission_denied') ||
+        lower.includes('unauthenticated');
+      const isRateLimit = lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota');
+
+      const offline = buildOfflineBoothAnswer(userMessage, payload?.boothContext);
+      return {
+        ok: true,
+        answer: offline.answer,
+        mode: 'offline',
+        reason: isAuthErr ? 'invalid-api-key' : isRateLimit ? 'rate-limited' : 'offline-network',
+        matchedTopic: offline.matchedTopic,
+        notice: isAuthErr
+          ? 'Your saved Gemini API key was rejected — answered with built-in Offline Booth Knowledge Mode. Click "API Key" to update your key.'
+          : isRateLimit
+          ? 'Gemini API rate limit reached — answered with built-in Offline Booth Knowledge Mode.'
+          : 'No internet connection detected — answered with built-in Offline Booth Knowledge Mode.',
+      };
+    }
+  };
+
   if (!devServerAlreadyRunning) {
     const started = await startBuiltInDesktopServer({
       preferredPort: activeServerPort,
       remoteWsPort: activeRemoteWsPort,
       presetsFilePath,
       getVirtualMidiStatus: () => virtualMidiDriver.getStatus(),
+      onAskAssistant: (payload) => askDesktopAiAssistant(payload),
     });
     activeServerPort = started.port;
     embeddedHttpServer = started.server;
@@ -1464,11 +1800,46 @@ async function bootElectronDesktop() {
     return writePresetsFile(presetsFilePath, payload);
   });
 
-  // --- Built-In Desktop Auto-Updater (electron-updater) ---
-  // Persists optional custom GitHub repo (owner/repo) or generic update server URL
-  // in %APPDATA%/MidiDirector/settings.json so update sources can change without rebuilding.
-  const appSettingsFile = path.join(midiDirectorDataDir, 'settings.json');
+  // Module 6B: Built-In MIDI Director AI Assistant (@google/genai + Offline Booth Knowledge)
+  ipcMain.handle('ask-ai-assistant', async (_evt: unknown, payload: DesktopAssistantRequest) =>
+    askDesktopAiAssistant(payload)
+  );
+  ipcMain.handle('get-ai-settings', () => getAiSettingsPayload());
+  ipcMain.handle('set-ai-api-key', (_evt: unknown, rawKey: unknown) => {
+    const trimmed = typeof rawKey === 'string' ? rawKey.trim() : '';
+    writeSettingsFileSafe({ geminiApiKey: trimmed });
+    return {
+      ok: true,
+      ...getAiSettingsPayload(),
+    };
+  });
+
+  // --- Built-In Desktop Auto-Updater (electron-updater + Background Scheduler) ---
+  // Persists Update Source (GitHub owner/repo or generic URL), Check Frequency,
+  // Auto-Update Behavior, and Last Checked timestamp in %APPDATA%/MidiDirector/settings.json.
   const legacyUpdaterSettingsFile = path.join(midiDirectorDataDir, 'updater-settings.json');
+
+  type UpdateCheckFrequency = 'startup' | 'hourly' | '6hours' | 'daily' | 'weekly' | 'manual';
+  type AutoUpdateBehavior = 'notify' | 'exit' | 'immediate';
+
+  const VALID_FREQUENCIES: UpdateCheckFrequency[] = [
+    'startup',
+    'hourly',
+    '6hours',
+    'daily',
+    'weekly',
+    'manual',
+  ];
+  const VALID_BEHAVIORS: AutoUpdateBehavior[] = ['notify', 'exit', 'immediate'];
+
+  const FREQUENCY_INTERVAL_MS: Record<UpdateCheckFrequency, number | null> = {
+    startup: null,
+    hourly: 60 * 60 * 1000,
+    '6hours': 6 * 60 * 60 * 1000,
+    daily: 24 * 60 * 60 * 1000,
+    weekly: 7 * 24 * 60 * 60 * 1000,
+    manual: null,
+  };
 
   interface ParsedUpdateSource {
     mode: 'default' | 'github' | 'generic';
@@ -1477,6 +1848,16 @@ async function bootElectronDesktop() {
     repo?: string;
     url?: string;
     label: string;
+  }
+
+  interface LoadedUpdaterSettings {
+    updateSource: string;
+    customFeedUrl: string;
+    checkFrequency: UpdateCheckFrequency;
+    updateBehavior: AutoUpdateBehavior;
+    lastCheckedAt: string | null;
+    latestKnownVersion: string | null;
+    parsed: ParsedUpdateSource;
   }
 
   const readDefaultPublishTarget = (): { owner: string; repo: string } => {
@@ -1582,38 +1963,27 @@ async function bootElectronDesktop() {
     };
   };
 
-  const readAppSettingsJson = (): Record<string, unknown> => {
-    try {
-      if (fs.existsSync(appSettingsFile)) {
-        const parsed = JSON.parse(fs.readFileSync(appSettingsFile, 'utf8'));
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          return parsed as Record<string, unknown>;
-        }
-      }
-    } catch {
-      // ignore corrupted settings file
-    }
-    return {};
-  };
+  const readAppSettingsJson = readSettingsFileSafe;
+  const writeAppSettingsJson = writeSettingsFileSafe;
 
-  const loadUpdaterSettings = (): {
-    updateSource: string;
-    customFeedUrl: string;
-    parsed: ParsedUpdateSource;
-  } => {
+  const loadUpdaterSettings = (): LoadedUpdaterSettings => {
     const settingsObj = readAppSettingsJson();
     let rawSource = '';
 
     if (typeof settingsObj.updateSource === 'string' && settingsObj.updateSource.trim()) {
       rawSource = settingsObj.updateSource.trim();
-    } else if (typeof settingsObj.updateRepo === 'string' && settingsObj.updateRepo.trim()) {
-      rawSource = settingsObj.updateRepo.trim();
+    } else if (
+      typeof settingsObj.updateOwner === 'string' &&
+      settingsObj.updateOwner.trim() &&
+      typeof settingsObj.updateRepo === 'string' &&
+      settingsObj.updateRepo.trim()
+    ) {
+      rawSource = `${settingsObj.updateOwner.trim()}/${settingsObj.updateRepo.trim()}`;
     } else if (typeof settingsObj.updateUrl === 'string' && settingsObj.updateUrl.trim()) {
       rawSource = settingsObj.updateUrl.trim();
     } else if (typeof settingsObj.customFeedUrl === 'string' && settingsObj.customFeedUrl.trim()) {
       rawSource = settingsObj.customFeedUrl.trim();
     } else {
-      // One-time migration fallback from legacy updater-settings.json
       try {
         if (fs.existsSync(legacyUpdaterSettingsFile)) {
           const legacy = JSON.parse(fs.readFileSync(legacyUpdaterSettingsFile, 'utf8')) as {
@@ -1639,29 +2009,55 @@ async function bootElectronDesktop() {
           label: `GitHub: ${defaultPublishTarget.owner}/${defaultPublishTarget.repo} (Default)`,
         };
 
+    const rawFreq = settingsObj.checkFrequency as UpdateCheckFrequency;
+    const checkFrequency: UpdateCheckFrequency = VALID_FREQUENCIES.includes(rawFreq)
+      ? rawFreq
+      : 'daily';
+
+    const rawBehavior = settingsObj.updateBehavior as AutoUpdateBehavior;
+    const updateBehavior: AutoUpdateBehavior = VALID_BEHAVIORS.includes(rawBehavior)
+      ? rawBehavior
+      : 'exit';
+
+    const lastCheckedAt =
+      typeof settingsObj.lastCheckedAt === 'string' && settingsObj.lastCheckedAt.trim()
+        ? settingsObj.lastCheckedAt
+        : null;
+
+    const latestKnownVersion =
+      typeof settingsObj.latestKnownVersion === 'string' && settingsObj.latestKnownVersion.trim()
+        ? settingsObj.latestKnownVersion
+        : null;
+
     return {
       updateSource: parsed.raw,
       customFeedUrl: parsed.raw,
+      checkFrequency,
+      updateBehavior,
+      lastCheckedAt,
+      latestKnownVersion,
       parsed,
     };
   };
 
-  const saveUpdaterSettings = (parsed: ParsedUpdateSource) => {
-    fs.mkdirSync(midiDirectorDataDir, { recursive: true });
-    const existing = readAppSettingsJson();
-    const next: Record<string, unknown> = {
-      ...existing,
-      updateSource: parsed.raw,
-      updateSourceMode: parsed.mode,
-      updateOwner: parsed.mode === 'github' ? parsed.owner : '',
-      updateRepo: parsed.mode === 'github' ? parsed.repo : '',
-      updateUrl: parsed.mode === 'generic' ? parsed.url : '',
-      customFeedUrl: parsed.raw,
-      updatedAt: new Date().toISOString(),
+  const getUpdateSettingsPayload = () => {
+    const saved = loadUpdaterSettings();
+    return {
+      currentVersion: app.getVersion(),
+      isPackaged: Boolean(app.isPackaged),
+      updateSource: saved.updateSource,
+      customFeedUrl: saved.customFeedUrl,
+      resolvedLabel: saved.parsed.label,
+      defaultRepo: `${defaultPublishTarget.owner}/${defaultPublishTarget.repo}`,
+      checkFrequency: saved.checkFrequency,
+      updateBehavior: saved.updateBehavior,
+      lastCheckedAt: saved.lastCheckedAt,
+      latestKnownVersion: saved.latestKnownVersion,
     };
-    const tmp = `${appSettingsFile}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
-    fs.renameSync(tmp, appSettingsFile);
+  };
+
+  const broadcastUpdateSettings = () => {
+    sendToRenderer('update-settings-changed', getUpdateSettingsPayload());
   };
 
   /**
@@ -1705,7 +2101,7 @@ async function bootElectronDesktop() {
 
     if (isNetworkError) {
       return {
-        message: 'Could not reach the update server — check your internet connection and try again.',
+        message: 'Could not reach GitHub Releases — check your internet connection and try again.',
         isNotFound: false,
       };
     }
@@ -1725,34 +2121,72 @@ async function bootElectronDesktop() {
   };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const applyUpdateFeedToUpdater = (updater: any, parsed: ParsedUpdateSource) => {
-    if (!updater || typeof updater.setFeedURL !== 'function') return;
-    if (parsed.mode === 'github' && parsed.owner && parsed.repo) {
-      updater.setFeedURL({
-        provider: 'github',
-        owner: parsed.owner,
-        repo: parsed.repo,
-        releaseType: 'release',
-      });
-    } else if (parsed.mode === 'generic' && parsed.url) {
-      updater.setFeedURL({
-        provider: 'generic',
-        url: parsed.url,
-      });
+  const configureUpdaterFromSettings = (updater: any, saved: LoadedUpdaterSettings) => {
+    if (!updater) return;
+    updater.allowPrerelease = false;
+    updater.allowDowngrade = false;
+    updater.requestHeaders = { 'Cache-Control': 'no-cache' };
+
+    if (saved.updateBehavior === 'notify') {
+      updater.autoDownload = false;
+      updater.autoInstallOnAppQuit = false;
     } else {
-      // Fallback cleanly to the default package.json publish target
-      updater.setFeedURL({
-        provider: 'github',
-        owner: defaultPublishTarget.owner,
-        repo: defaultPublishTarget.repo,
-        releaseType: 'release',
-      });
+      // Both 'exit' and 'immediate' download silently in the background
+      updater.autoDownload = true;
+      updater.autoInstallOnAppQuit = true;
     }
+
+    if (typeof updater.setFeedURL === 'function') {
+      if (saved.parsed.mode === 'github' && saved.parsed.owner && saved.parsed.repo) {
+        updater.setFeedURL({
+          provider: 'github',
+          owner: saved.parsed.owner,
+          repo: saved.parsed.repo,
+          releaseType: 'release',
+        });
+      } else if (saved.parsed.mode === 'generic' && saved.parsed.url) {
+        updater.setFeedURL({
+          provider: 'generic',
+          url: saved.parsed.url,
+        });
+      } else {
+        // Explicit default GitHub target from package.json so it never uses a stale cache
+        updater.setFeedURL({
+          provider: 'github',
+          owner: defaultPublishTarget.owner,
+          repo: defaultPublishTarget.repo,
+          releaseType: 'release',
+        });
+      }
+    }
+  };
+
+  const normalizeReleaseNotes = (notes: unknown): string => {
+    if (typeof notes === 'string') {
+      return notes.replace(/<[^>]+>/g, '').trim().slice(0, 600);
+    }
+    if (Array.isArray(notes)) {
+      return notes
+        .map((entry) =>
+          typeof entry === 'string'
+            ? entry
+            : entry && typeof entry === 'object' && typeof (entry as { note?: unknown }).note === 'string'
+            ? (entry as { note: string }).note
+            : ''
+        )
+        .filter(Boolean)
+        .join('\n')
+        .replace(/<[^>]+>/g, '')
+        .trim()
+        .slice(0, 600);
+    }
+    return '';
   };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let autoUpdater: any = null;
   let updaterInitialized = false;
+  let updateCheckInFlight = false;
 
   const initAutoUpdater = async () => {
     if (updaterInitialized) return autoUpdater;
@@ -1764,27 +2198,53 @@ async function bootElectronDesktop() {
       autoUpdater = mod.autoUpdater || mod.default?.autoUpdater || null;
       if (!autoUpdater) return null;
 
-      autoUpdater.autoDownload = false;
-      autoUpdater.autoInstallOnAppQuit = true;
+      const saved = loadUpdaterSettings();
+      configureUpdaterFromSettings(autoUpdater, saved);
 
-      // Apply saved %APPDATA%/MidiDirector/settings.json override (or default package.json publish target)
-      const savedSettings = loadUpdaterSettings();
-      if (savedSettings.parsed.mode !== 'default') {
-        applyUpdateFeedToUpdater(autoUpdater, savedSettings.parsed);
-      }
-
-      autoUpdater.on('update-available', (info: { version?: string; releaseDate?: string; releaseNotes?: unknown }) => {
-        sendToRenderer('update-available', {
-          version: info?.version || 'New Version',
-          releaseDate: info?.releaseDate || '',
-          releaseNotes: typeof info?.releaseNotes === 'string' ? info.releaseNotes : '',
+      autoUpdater.on('checking-for-update', () => {
+        const current = loadUpdaterSettings();
+        sendToRenderer('checking-for-update', {
+          currentVersion: app.getVersion(),
+          sourceLabel: current.parsed.label,
+          checkedAt: new Date().toISOString(),
         });
       });
 
+      autoUpdater.on(
+        'update-available',
+        (info: { version?: string; releaseDate?: string; releaseNotes?: unknown }) => {
+          const checkedAt = new Date().toISOString();
+          const detectedVersion = info?.version || 'New Version';
+          writeAppSettingsJson({
+            lastCheckedAt: checkedAt,
+            latestKnownVersion: detectedVersion,
+          });
+          const current = loadUpdaterSettings();
+          sendToRenderer('update-available', {
+            version: detectedVersion,
+            currentVersion: app.getVersion(),
+            releaseDate: info?.releaseDate || '',
+            releaseNotes: normalizeReleaseNotes(info?.releaseNotes),
+            behavior: current.updateBehavior,
+            checkedAt,
+          });
+          broadcastUpdateSettings();
+        }
+      );
+
       autoUpdater.on('update-not-available', (info: { version?: string }) => {
-        sendToRenderer('update-not-available', {
-          version: info?.version || app.getVersion(),
+        const checkedAt = new Date().toISOString();
+        const latestVersion = info?.version || app.getVersion();
+        writeAppSettingsJson({
+          lastCheckedAt: checkedAt,
+          latestKnownVersion: latestVersion,
         });
+        sendToRenderer('update-not-available', {
+          version: latestVersion,
+          currentVersion: app.getVersion(),
+          checkedAt,
+        });
+        broadcastUpdateSettings();
       });
 
       autoUpdater.on(
@@ -1800,19 +2260,38 @@ async function bootElectronDesktop() {
       );
 
       autoUpdater.on('update-downloaded', (info: { version?: string; releaseDate?: string }) => {
+        const current = loadUpdaterSettings();
+        const downloadedVersion = info?.version || 'Latest';
         sendToRenderer('update-downloaded', {
-          version: info?.version || 'Latest',
+          version: downloadedVersion,
+          currentVersion: app.getVersion(),
           releaseDate: info?.releaseDate || '',
+          behavior: current.updateBehavior,
         });
+
+        // If operator enabled "Auto-Download & Install Immediately", trigger quitAndInstall after brief idle grace
+        if (current.updateBehavior === 'immediate' && app.isPackaged && !isQuitting) {
+          if (immediateInstallTimer) clearTimeout(immediateInstallTimer);
+          immediateInstallTimer = setTimeout(() => {
+            if (!isQuitting && autoUpdater) {
+              cleanupBeforeQuit();
+              autoUpdater.quitAndInstall(false, true);
+            }
+          }, 5000);
+        }
       });
 
       autoUpdater.on('error', (err: Error) => {
+        const checkedAt = new Date().toISOString();
+        writeAppSettingsJson({ lastCheckedAt: checkedAt });
         const friendly = formatFriendlyUpdateError(err);
         console.warn('[AutoUpdater]', friendly.message);
         sendToRenderer('update-error', {
           message: friendly.message,
           isNotFound: friendly.isNotFound,
+          checkedAt,
         });
+        broadcastUpdateSettings();
       });
     } catch {
       autoUpdater = null;
@@ -1820,100 +2299,199 @@ async function bootElectronDesktop() {
     return autoUpdater;
   };
 
-  ipcMain.handle('get-app-version', () => app.getVersion());
-  ipcMain.handle('get-update-settings', () => {
-    const saved = loadUpdaterSettings();
-    return {
-      currentVersion: app.getVersion(),
-      isPackaged: Boolean(app.isPackaged),
-      updateSource: saved.updateSource,
-      customFeedUrl: saved.customFeedUrl,
-      resolvedLabel: saved.parsed.label,
-      defaultRepo: `${defaultPublishTarget.owner}/${defaultPublishTarget.repo}`,
-    };
-  });
-
-  const handleSetUpdateSource = async (_evt: unknown, rawSource: string) => {
-    const result = parseUpdateSource(rawSource);
-    if (!result.ok) {
-      return { ok: false, error: result.error };
-    }
-    saveUpdaterSettings(result.parsed);
-    const updater = await initAutoUpdater();
-    if (updater) {
-      try {
-        applyUpdateFeedToUpdater(updater, result.parsed);
-      } catch (err: unknown) {
-        const friendly = formatFriendlyUpdateError(err);
-        return { ok: false, error: friendly.message };
-      }
-    }
-    return {
-      ok: true,
-      updateSource: result.parsed.raw,
-      customFeedUrl: result.parsed.raw,
-      resolvedLabel: result.parsed.label,
-    };
-  };
-
-  ipcMain.handle('set-update-source', handleSetUpdateSource);
-  ipcMain.handle('set-update-feed-url', handleSetUpdateSource);
-
-  ipcMain.handle('check-for-updates', async () => {
+  const runUpdateCheck = async (options?: { silentBackground?: boolean }) => {
     const currentVersion = app.getVersion();
+    const checkedAt = new Date().toISOString();
+
+    if (updateCheckInFlight) {
+      return { ok: true, currentVersion, message: 'An update check is already in progress.' };
+    }
+
     if (!app.isPackaged) {
-      sendToRenderer('update-not-available', { version: currentVersion });
+      writeAppSettingsJson({ lastCheckedAt: checkedAt, latestKnownVersion: currentVersion });
+      if (!options?.silentBackground) {
+        sendToRenderer('update-not-available', {
+          version: currentVersion,
+          currentVersion,
+          checkedAt,
+        });
+      }
+      broadcastUpdateSettings();
       return {
         ok: true,
         isDevMode: true,
         currentVersion,
-        message: 'Running in developer mode — you are on the latest local build.',
+        checkedAt,
+        message: `Running local dev build (v${currentVersion}) — live GitHub Releases checks activate in the installed Setup.exe.`,
       };
     }
 
     const saved = loadUpdaterSettings();
-    // If default placeholder owner is still untouched with no custom override, return a clean message immediately
     if (
       saved.parsed.mode === 'default' &&
       defaultPublishTarget.owner.toUpperCase() === 'YOUR-GITHUB-USERNAME'
     ) {
+      writeAppSettingsJson({ lastCheckedAt: checkedAt });
       const msg =
-        'No published updates found yet — you are on the latest local build. Set your GitHub repository in Update Source to enable online updates.';
-      sendToRenderer('update-error', { message: msg, isNotFound: true });
-      return { ok: true, currentVersion, isNotFound: true, message: msg };
+        'No published updates found yet — you are on the latest local build. Set your GitHub repository in Update Source to enable automatic updates.';
+      if (!options?.silentBackground) {
+        sendToRenderer('update-error', { message: msg, isNotFound: true, checkedAt });
+      }
+      broadcastUpdateSettings();
+      return { ok: true, currentVersion, isNotFound: true, checkedAt, message: msg };
     }
 
     const updater = await initAutoUpdater();
     if (!updater) {
       const msg = 'Auto-updater is not available in this build.';
-      sendToRenderer('update-error', { message: msg, isNotFound: false });
+      if (!options?.silentBackground) {
+        sendToRenderer('update-error', { message: msg, isNotFound: false, checkedAt });
+      }
       return { ok: false, currentVersion, error: msg };
     }
+
+    updateCheckInFlight = true;
     try {
-      applyUpdateFeedToUpdater(updater, saved.parsed);
+      configureUpdaterFromSettings(updater, saved);
       const result = await updater.checkForUpdates();
+      const detectedVersion = result?.updateInfo?.version || currentVersion;
+      writeAppSettingsJson({
+        lastCheckedAt: checkedAt,
+        latestKnownVersion: detectedVersion,
+      });
+      broadcastUpdateSettings();
       return {
         ok: true,
         currentVersion,
+        checkedAt,
         updateInfo: result?.updateInfo
-          ? { version: result.updateInfo.version, releaseDate: result.updateInfo.releaseDate }
+          ? {
+              version: result.updateInfo.version,
+              releaseDate: result.updateInfo.releaseDate,
+              releaseNotes: normalizeReleaseNotes(result.updateInfo.releaseNotes),
+            }
           : null,
       };
     } catch (err: unknown) {
       const friendly = formatFriendlyUpdateError(err);
-      sendToRenderer('update-error', {
-        message: friendly.message,
-        isNotFound: friendly.isNotFound,
-      });
+      writeAppSettingsJson({ lastCheckedAt: checkedAt });
+      if (!options?.silentBackground) {
+        sendToRenderer('update-error', {
+          message: friendly.message,
+          isNotFound: friendly.isNotFound,
+          checkedAt,
+        });
+      }
+      broadcastUpdateSettings();
       return {
         ok: friendly.isNotFound,
         isNotFound: friendly.isNotFound,
         currentVersion,
+        checkedAt,
         message: friendly.isNotFound ? friendly.message : undefined,
         error: friendly.isNotFound ? undefined : friendly.message,
       };
+    } finally {
+      updateCheckInFlight = false;
     }
-  });
+  };
+
+  const scheduleAutoUpdateChecks = (triggerStartupCheck = false) => {
+    if (updateStartupTimer) {
+      clearTimeout(updateStartupTimer);
+      updateStartupTimer = null;
+    }
+    if (updateIntervalTimer) {
+      clearInterval(updateIntervalTimer);
+      updateIntervalTimer = null;
+    }
+
+    const saved = loadUpdaterSettings();
+    if (saved.checkFrequency === 'manual') {
+      return;
+    }
+
+    // Run an automatic background check 10 seconds after launch unless Manual Only
+    if (triggerStartupCheck) {
+      updateStartupTimer = setTimeout(() => {
+        if (!isQuitting) {
+          void runUpdateCheck({ silentBackground: true });
+        }
+      }, 10_000);
+    }
+
+    const intervalMs = FREQUENCY_INTERVAL_MS[saved.checkFrequency];
+    if (intervalMs && intervalMs > 0) {
+      updateIntervalTimer = setInterval(() => {
+        if (!isQuitting) {
+          void runUpdateCheck({ silentBackground: true });
+        }
+      }, intervalMs);
+    }
+  };
+
+  ipcMain.handle('get-app-version', () => app.getVersion());
+  ipcMain.handle('get-update-settings', () => getUpdateSettingsPayload());
+
+  const handleSetUpdatePreferences = async (
+    _evt: unknown,
+    prefs: {
+      updateSource?: string;
+      checkFrequency?: UpdateCheckFrequency;
+      updateBehavior?: AutoUpdateBehavior;
+    }
+  ) => {
+    const patch: Record<string, unknown> = {};
+
+    if (typeof prefs?.updateSource === 'string') {
+      const parsedRes = parseUpdateSource(prefs.updateSource);
+      if (!parsedRes.ok) {
+        return { ok: false, error: parsedRes.error };
+      }
+      patch.updateSource = parsedRes.parsed.raw;
+      patch.updateSourceMode = parsedRes.parsed.mode;
+      patch.updateOwner = parsedRes.parsed.mode === 'github' ? parsedRes.parsed.owner : '';
+      patch.updateRepo = parsedRes.parsed.mode === 'github' ? parsedRes.parsed.repo : '';
+      patch.updateUrl = parsedRes.parsed.mode === 'generic' ? parsedRes.parsed.url : '';
+      patch.customFeedUrl = parsedRes.parsed.raw;
+    }
+
+    if (prefs?.checkFrequency && VALID_FREQUENCIES.includes(prefs.checkFrequency)) {
+      patch.checkFrequency = prefs.checkFrequency;
+    }
+
+    if (prefs?.updateBehavior && VALID_BEHAVIORS.includes(prefs.updateBehavior)) {
+      patch.updateBehavior = prefs.updateBehavior;
+    }
+
+    writeAppSettingsJson(patch);
+    const updated = loadUpdaterSettings();
+    const updater = await initAutoUpdater();
+    if (updater) {
+      try {
+        configureUpdaterFromSettings(updater, updated);
+      } catch (err: unknown) {
+        const friendly = formatFriendlyUpdateError(err);
+        return { ok: false, error: friendly.message };
+      }
+    }
+
+    // Reschedule background interval immediately without requiring a restart
+    scheduleAutoUpdateChecks(false);
+    const payload = getUpdateSettingsPayload();
+    broadcastUpdateSettings();
+    return { ok: true, ...payload };
+  };
+
+  ipcMain.handle('set-update-preferences', handleSetUpdatePreferences);
+  ipcMain.handle('set-update-source', (_evt: unknown, rawSource: string) =>
+    handleSetUpdatePreferences(_evt, { updateSource: rawSource })
+  );
+  ipcMain.handle('set-update-feed-url', (_evt: unknown, rawSource: string) =>
+    handleSetUpdatePreferences(_evt, { updateSource: rawSource })
+  );
+
+  ipcMain.handle('check-for-updates', () => runUpdateCheck({ silentBackground: false }));
 
   ipcMain.handle('download-update', async () => {
     if (!app.isPackaged) {
@@ -1931,6 +2509,7 @@ async function bootElectronDesktop() {
       sendToRenderer('update-error', {
         message: friendly.message,
         isNotFound: friendly.isNotFound,
+        checkedAt: new Date().toISOString(),
       });
       return { ok: false, error: friendly.message };
     }
@@ -1954,8 +2533,10 @@ async function bootElectronDesktop() {
 
   createMainWindow();
   createSystemTray();
-  // Silently initialize updater in background without blocking booth launch
-  void initAutoUpdater();
+  // Silently initialize updater & start scheduled background checks (10s post-launch + interval)
+  void initAutoUpdater().then(() => {
+    scheduleAutoUpdateChecks(true);
+  });
 }
 
 bootElectronDesktop().catch((err) => {

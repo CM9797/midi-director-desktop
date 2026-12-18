@@ -259,7 +259,40 @@ export const WindowsBoothView: React.FC<WindowsBoothViewProps> = ({
           </button>
         </div>
 
-        {virtualDriverInfo?.virtualDriverStatus === 'active' ? (
+        {virtualDriverInfo?.portDiagnostics && virtualDriverInfo.portDiagnostics.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            {virtualDriverInfo.portDiagnostics.map((diag) => (
+              <div
+                key={diag.id}
+                className={`rounded-lg border p-3.5 flex items-start justify-between gap-3 ${
+                  diag.created
+                    ? 'border-emerald-500/35 bg-emerald-500/5'
+                    : 'border-amber-500/35 bg-amber-500/10'
+                }`}
+              >
+                <div className="space-y-1 min-w-0">
+                  <p
+                    className={`font-mono text-xs font-semibold truncate ${
+                      diag.created ? 'text-emerald-200' : 'text-amber-200'
+                    }`}
+                  >
+                    {diag.name}
+                  </p>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">{diag.detail}</p>
+                </div>
+                <span
+                  className={`font-mono text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border shrink-0 ${
+                    diag.created
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                  }`}
+                >
+                  {diag.handleStatus}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : virtualDriverInfo?.virtualDriverStatus === 'active' ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
             {(virtualDriverInfo.ports.length > 0
               ? virtualDriverInfo.ports
@@ -283,7 +316,7 @@ export const WindowsBoothView: React.FC<WindowsBoothViewProps> = ({
                   </p>
                 </div>
                 <span className="font-mono text-[10px] uppercase text-emerald-400 shrink-0">
-                  {port.direction === 'output' ? 'WINMM TX' : 'WINMM RX'}
+                  NON-NULL
                 </span>
               </div>
             ))}
@@ -297,7 +330,7 @@ export const WindowsBoothView: React.FC<WindowsBoothViewProps> = ({
             </p>
             <p className="text-[11px] leading-relaxed text-slate-300">
               {virtualDriverInfo?.fallbackNote ||
-                'Midi Director is safely scanning existing loopMIDI and USB/DIN hardware ports via jzz. To enable built-in virtual ports, ensure teVirtualMIDI64.dll and teVirtualMIDISetup.exe are placed in resources/drivers/ before packaging Midi Director Setup.exe.'}
+                'Midi Director is safely scanning existing loopMIDI and USB/DIN hardware ports via jzz. Ensure teVirtualMIDI64.dll is installed in C:\\Windows\\System32 or bundled in resources/drivers/.'}
             </p>
           </div>
         )}

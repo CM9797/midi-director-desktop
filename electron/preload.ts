@@ -111,24 +111,58 @@ const midiDirectorAPI = {
   savePresetsToDisk: (payload: Record<string, unknown>) =>
     ipcRenderer.invoke('midi-director:save-presets', payload),
 
-  // Built-In Desktop Auto-Updater (electron-updater)
+  // Module 6B: MIDI Director AI Assistant (Electron Main Process @google/genai + Offline Fallback)
+  askAssistant: (payload: {
+    message: string;
+    history?: { role: 'user' | 'assistant'; text: string }[];
+    boothContext?: unknown;
+  }) => ipcRenderer.invoke('ask-ai-assistant', payload),
+  getAiSettings: () => ipcRenderer.invoke('get-ai-settings'),
+  setAiApiKey: (apiKey: string) => ipcRenderer.invoke('set-ai-api-key', apiKey),
+
+  // Built-In Desktop Auto-Updater (electron-updater + Background Scheduler)
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   getUpdateSettings: () => ipcRenderer.invoke('get-update-settings'),
+  setUpdatePreferences: (prefs: {
+    updateSource?: string;
+    checkFrequency?: 'startup' | 'hourly' | '6hours' | 'daily' | 'weekly' | 'manual';
+    updateBehavior?: 'notify' | 'exit' | 'immediate';
+  }) => ipcRenderer.invoke('set-update-preferences', prefs),
   setUpdateSource: (source: string) => ipcRenderer.invoke('set-update-source', source),
   setUpdateFeedUrl: (url: string) => ipcRenderer.invoke('set-update-feed-url', url),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   downloadUpdate: () => ipcRenderer.invoke('download-update'),
   quitAndInstall: () => ipcRenderer.invoke('quit-and-install'),
-  onUpdateAvailable: (cb: (info: { version: string; releaseDate?: string; releaseNotes?: string }) => void) =>
-    subscribe('update-available', cb as (payload: unknown) => void),
+  onCheckingForUpdate: (
+    cb: (info: { currentVersion: string; sourceLabel: string; checkedAt: string }) => void
+  ) => subscribe('checking-for-update', cb as (payload: unknown) => void),
+  onUpdateSettingsChanged: (cb: (settings: unknown) => void) =>
+    subscribe('update-settings-changed', cb),
+  onUpdateAvailable: (
+    cb: (info: {
+      version: string;
+      currentVersion?: string;
+      releaseDate?: string;
+      releaseNotes?: string;
+      behavior?: 'notify' | 'exit' | 'immediate';
+      checkedAt?: string;
+    }) => void
+  ) => subscribe('update-available', cb as (payload: unknown) => void),
   onDownloadProgress: (
     cb: (progress: { percent: number; bytesPerSecond: number; transferred: number; total: number }) => void
   ) => subscribe('download-progress', cb as (payload: unknown) => void),
-  onUpdateDownloaded: (cb: (info: { version: string; releaseDate?: string }) => void) =>
-    subscribe('update-downloaded', cb as (payload: unknown) => void),
-  onUpdateNotAvailable: (cb: (info: { version: string }) => void) =>
-    subscribe('update-not-available', cb as (payload: unknown) => void),
-  onUpdateError: (cb: (err: { message: string; isNotFound?: boolean }) => void) =>
+  onUpdateDownloaded: (
+    cb: (info: {
+      version: string;
+      currentVersion?: string;
+      releaseDate?: string;
+      behavior?: 'notify' | 'exit' | 'immediate';
+    }) => void
+  ) => subscribe('update-downloaded', cb as (payload: unknown) => void),
+  onUpdateNotAvailable: (
+    cb: (info: { version: string; currentVersion?: string; checkedAt?: string }) => void
+  ) => subscribe('update-not-available', cb as (payload: unknown) => void),
+  onUpdateError: (cb: (err: { message: string; isNotFound?: boolean; checkedAt?: string }) => void) =>
     subscribe('update-error', cb as (payload: unknown) => void),
 };
 

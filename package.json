@@ -90,7 +90,7 @@
       "deleteAppDataOnUninstall": false,
       "runAfterFinish": true,
       "uninstallDisplayName": "Midi Director",
-      "artifactName": "Midi Director Setup.exe",
+      "artifactName": "${productName}-Setup-${version}.${ext}",
       "include": "build/installer.nsh"
     }
   },

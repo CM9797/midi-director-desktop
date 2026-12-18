@@ -252,6 +252,7 @@ export async function startMidiDirectorServer(options?: {
       fallbackNote:
         'Browser preview mode — native WinMM teVirtualMIDI virtual ports ("Midi Director Out" & "Midi Director In") activate inside the Windows desktop app.',
       ports: [],
+      portDiagnostics: [],
     });
   });
 

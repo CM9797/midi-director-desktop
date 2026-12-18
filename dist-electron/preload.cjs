@@ -60,14 +60,21 @@ var midiDirectorAPI = {
   // Module 6: %APPDATA%/MidiDirector/presets.json Disk Persistence
   loadPresetsFromDisk: () => import_electron.ipcRenderer.invoke("midi-director:load-presets"),
   savePresetsToDisk: (payload) => import_electron.ipcRenderer.invoke("midi-director:save-presets", payload),
-  // Built-In Desktop Auto-Updater (electron-updater)
+  // Module 6B: MIDI Director AI Assistant (Electron Main Process @google/genai + Offline Fallback)
+  askAssistant: (payload) => import_electron.ipcRenderer.invoke("ask-ai-assistant", payload),
+  getAiSettings: () => import_electron.ipcRenderer.invoke("get-ai-settings"),
+  setAiApiKey: (apiKey) => import_electron.ipcRenderer.invoke("set-ai-api-key", apiKey),
+  // Built-In Desktop Auto-Updater (electron-updater + Background Scheduler)
   getAppVersion: () => import_electron.ipcRenderer.invoke("get-app-version"),
   getUpdateSettings: () => import_electron.ipcRenderer.invoke("get-update-settings"),
+  setUpdatePreferences: (prefs) => import_electron.ipcRenderer.invoke("set-update-preferences", prefs),
   setUpdateSource: (source) => import_electron.ipcRenderer.invoke("set-update-source", source),
   setUpdateFeedUrl: (url) => import_electron.ipcRenderer.invoke("set-update-feed-url", url),
   checkForUpdates: () => import_electron.ipcRenderer.invoke("check-for-updates"),
   downloadUpdate: () => import_electron.ipcRenderer.invoke("download-update"),
   quitAndInstall: () => import_electron.ipcRenderer.invoke("quit-and-install"),
+  onCheckingForUpdate: (cb) => subscribe("checking-for-update", cb),
+  onUpdateSettingsChanged: (cb) => subscribe("update-settings-changed", cb),
   onUpdateAvailable: (cb) => subscribe("update-available", cb),
   onDownloadProgress: (cb) => subscribe("download-progress", cb),
   onUpdateDownloaded: (cb) => subscribe("update-downloaded", cb),

@@ -331,6 +331,15 @@ export interface RtpMidiBridgeStateSnapshot {
 
 export type VirtualDriverStatus = 'active' | 'missing_dll' | 'driver_not_installed';
 
+export interface VirtualPortDiagnostic {
+  id: string;
+  name: string;
+  direction: 'input' | 'output' | 'duplex';
+  created: boolean;
+  handleStatus: 'NON-NULL' | 'NULL';
+  detail: string;
+}
+
 export interface VirtualMidiStatusSnapshot {
   virtualDriverStatus: VirtualDriverStatus;
   available: boolean;
@@ -345,6 +354,23 @@ export interface VirtualMidiStatusSnapshot {
     direction: 'input' | 'output' | 'duplex';
     connected: boolean;
   }[];
+  portDiagnostics?: VirtualPortDiagnostic[];
+}
+
+export type UpdateCheckFrequency = 'startup' | 'hourly' | '6hours' | 'daily' | 'weekly' | 'manual';
+export type AutoUpdateBehavior = 'notify' | 'exit' | 'immediate';
+
+export interface DesktopUpdateSettingsSnapshot {
+  currentVersion: string;
+  isPackaged: boolean;
+  updateSource?: string;
+  customFeedUrl: string;
+  resolvedLabel?: string;
+  defaultRepo?: string;
+  checkFrequency?: UpdateCheckFrequency;
+  updateBehavior?: AutoUpdateBehavior;
+  lastCheckedAt?: string | null;
+  latestKnownVersion?: string | null;
 }
 
 export interface ElectronDesktopBridge {
@@ -411,52 +437,101 @@ export interface ElectronDesktopBridge {
   onStageRemoteCue?: (cb: (payload: { deviceName: string; command: Record<string, unknown> }) => void) => () => void;
   loadPresetsFromDisk?: () => Promise<{ exists: boolean; data: unknown; filePath: string }>;
   savePresetsToDisk?: (payload: Record<string, unknown>) => Promise<{ ok: boolean; cachedAt: string; filePath: string }>;
-  // Built-in desktop auto-updater (electron-updater)
+  // Built-in desktop auto-updater (electron-updater + background scheduler)
   getAppVersion?: () => Promise<string>;
-  getUpdateSettings?: () => Promise<{
-    currentVersion: string;
-    isPackaged: boolean;
+  getUpdateSettings?: () => Promise<DesktopUpdateSettingsSnapshot>;
+  setUpdatePreferences?: (prefs: {
     updateSource?: string;
-    customFeedUrl: string;
-    resolvedLabel?: string;
-    defaultRepo?: string;
-  }>;
-  setUpdateSource?: (source: string) => Promise<{
-    ok: boolean;
-    updateSource?: string;
-    customFeedUrl?: string;
-    resolvedLabel?: string;
-    error?: string;
-  }>;
-  setUpdateFeedUrl?: (url: string) => Promise<{
-    ok: boolean;
-    updateSource?: string;
-    customFeedUrl?: string;
-    resolvedLabel?: string;
-    error?: string;
-  }>;
+    checkFrequency?: UpdateCheckFrequency;
+    updateBehavior?: AutoUpdateBehavior;
+  }) => Promise<DesktopUpdateSettingsSnapshot & { ok: boolean; error?: string }>;
+  setUpdateSource?: (source: string) => Promise<
+    Partial<DesktopUpdateSettingsSnapshot> & {
+      ok: boolean;
+      error?: string;
+    }
+  >;
+  setUpdateFeedUrl?: (url: string) => Promise<
+    Partial<DesktopUpdateSettingsSnapshot> & {
+      ok: boolean;
+      error?: string;
+    }
+  >;
   checkForUpdates?: () => Promise<{
     ok: boolean;
     isDevMode?: boolean;
     isNotFound?: boolean;
     currentVersion?: string;
+    checkedAt?: string;
     message?: string;
     error?: string;
-    updateInfo?: { version: string; releaseDate?: string } | null;
+    updateInfo?: { version: string; releaseDate?: string; releaseNotes?: string } | null;
   }>;
   downloadUpdate?: () => Promise<{ ok: boolean; error?: string }>;
   quitAndInstall?: () => Promise<{ ok: boolean; error?: string }>;
+  onCheckingForUpdate?: (
+    cb: (info: { currentVersion: string; sourceLabel: string; checkedAt: string }) => void
+  ) => () => void;
+  onUpdateSettingsChanged?: (cb: (settings: DesktopUpdateSettingsSnapshot) => void) => () => void;
   onUpdateAvailable?: (
-    cb: (info: { version: string; releaseDate?: string; releaseNotes?: string }) => void
+    cb: (info: {
+      version: string;
+      currentVersion?: string;
+      releaseDate?: string;
+      releaseNotes?: string;
+      behavior?: AutoUpdateBehavior;
+      checkedAt?: string;
+    }) => void
   ) => () => void;
   onDownloadProgress?: (
     cb: (progress: { percent: number; bytesPerSecond: number; transferred: number; total: number }) => void
   ) => () => void;
-  onUpdateDownloaded?: (cb: (info: { version: string; releaseDate?: string }) => void) => () => void;
-  onUpdateNotAvailable?: (cb: (info: { version: string }) => void) => () => void;
-  onUpdateError?: (cb: (err: { message: string; isNotFound?: boolean }) => void) => () => void;
+  onUpdateDownloaded?: (
+    cb: (info: {
+      version: string;
+      currentVersion?: string;
+      releaseDate?: string;
+      behavior?: AutoUpdateBehavior;
+    }) => void
+  ) => () => void;
+  onUpdateNotAvailable?: (
+    cb: (info: { version: string; currentVersion?: string; checkedAt?: string }) => void
+  ) => () => void;
+  onUpdateError?: (cb: (err: { message: string; isNotFound?: boolean; checkedAt?: string }) => void) => () => void;
   getVirtualMidiStatus?: () => Promise<VirtualMidiStatusSnapshot>;
   onVirtualMidiStatus?: (cb: (status: VirtualMidiStatusSnapshot) => void) => () => void;
+  // Built-In MIDI Director AI Assistant (Electron Main Process @google/genai + Offline Fallback)
+  askAssistant?: (payload: {
+    message: string;
+    history?: { role: 'user' | 'assistant'; text: string }[];
+    boothContext?: {
+      profileName?: string;
+      portsCount?: number;
+      activeRoutesCount?: number;
+      portSummary?: string[];
+      routeSummary?: string[];
+    };
+  }) => Promise<AiAssistantReply>;
+  getAiSettings?: () => Promise<AiAssistantSettingsSnapshot>;
+  setAiApiKey?: (apiKey: string) => Promise<AiAssistantSettingsSnapshot & { ok: boolean }>;
+}
+
+export interface AiAssistantSettingsSnapshot {
+  hasApiKey: boolean;
+  maskedKey: string;
+  source: 'settings' | 'env' | 'none';
+  model: string;
+  settingsFilePath?: string;
+}
+
+export interface AiAssistantReply {
+  ok: boolean;
+  answer: string;
+  mode: 'gemini' | 'offline';
+  model?: string;
+  reason?: 'no-api-key' | 'invalid-api-key' | 'rate-limited' | 'offline-network';
+  notice?: string;
+  matchedTopic?: string;
 }
 
 declare global {
