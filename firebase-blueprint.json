@@ -1,0 +1,325 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account, booth preferences, console password lock hash, and biometric enrollment metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Verified account email address used for remote approval verification codes."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Display name for the local booth operator."
+        },
+        "activeProfileId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Currently selected show preset ID synced across devices."
+        },
+        "activeThemeId": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Active visual theme ID."
+        },
+        "appLockEnabled": {
+          "type": "boolean",
+          "description": "Whether desktop and mobile console password lock is enabled."
+        },
+        "appLockHash": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "PBKDF2-SHA256 hex digest of the user console password."
+        },
+        "appLockSalt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Random hex salt for PBKDF2-SHA256 verification."
+        },
+        "biometricEnabled": {
+          "type": "boolean",
+          "description": "Whether mobile/device native lockscreen unlock (WebAuthn) is enabled."
+        },
+        "biometricCredentialId": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "Base64url WebAuthn credential identifier for platform lockscreen unlock."
+        },
+        "cloudSeeded": {
+          "type": "boolean",
+          "description": "Guard flag indicating initial built-in presets were uploaded once."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last account update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "email",
+        "displayName",
+        "activeProfileId",
+        "activeThemeId",
+        "appLockEnabled",
+        "appLockHash",
+        "appLockSalt",
+        "biometricEnabled",
+        "biometricCredentialId",
+        "cloudSeeded",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShowPreset": {
+      "title": "ShowPreset",
+      "description": "Cloud-synced MIDI Director show preset containing ports, routes, transforms, and show macros.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Human-readable show preset title."
+        },
+        "venue": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Venue or booth note."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Show preset description."
+        },
+        "ports": {
+          "type": "array",
+          "description": "Bounded list of MIDI ports (max 64)."
+        },
+        "routes": {
+          "type": "array",
+          "description": "Bounded list of patchbay crosspoint routes (max 256)."
+        },
+        "transforms": {
+          "type": "array",
+          "description": "Bounded list of MIDI-OX data translation rules (max 128)."
+        },
+        "macros": {
+          "type": "array",
+          "description": "Bounded list of synchronized multi-destination show macro cues (max 64)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "venue",
+        "description",
+        "ports",
+        "routes",
+        "transforms",
+        "macros",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClientPreset": {
+      "title": "ClientPreset",
+      "description": "AV Integrator client preset package synced across desktop and mobile.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "clientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Client organization name."
+        },
+        "venueRoom": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Room or sanctuary designation."
+        },
+        "integratorCompany": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "AV integration company name."
+        },
+        "supportContact": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Integrator support email or phone."
+        },
+        "commissioningNotes": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Commissioning instructions for volunteer operators."
+        },
+        "lockOnClientLoad": {
+          "type": "boolean",
+          "description": "Arm Show Lock automatically when loaded."
+        },
+        "defaultSimpleView": {
+          "type": "boolean",
+          "description": "Open in Simple Setup mode by default."
+        },
+        "includeWindowsStartup": {
+          "type": "boolean",
+          "description": "Bundle Windows startup settings in downloads."
+        },
+        "profile": {
+          "type": "object",
+          "description": "Embedded show profile snapshot map."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "clientName",
+        "venueRoom",
+        "integratorCompany",
+        "supportContact",
+        "commissioningNotes",
+        "lockOnClientLoad",
+        "defaultSimpleView",
+        "includeWindowsStartup",
+        "profile",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SharedPreset": {
+      "title": "SharedPreset",
+      "description": "Published MIDI Director preset shareable via a 6-character code (e.g. MIDI-94) for cross-account import with local device remapping.",
+      "type": "object",
+      "properties": {
+        "shareCode": {
+          "type": "string",
+          "pattern": "^[A-Z0-9]{4}-[A-Z0-9]{2}$",
+          "description": "Unique 6-character share code formatted XXXX-XX."
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the publisher."
+        },
+        "clientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Preset or client title."
+        },
+        "venueRoom": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Venue or room label."
+        },
+        "integratorCompany": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Publisher organization or engineer name."
+        },
+        "commissioningNotes": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Setup and remapping notes."
+        },
+        "lockOnClientLoad": {
+          "type": "boolean",
+          "description": "Whether Show Lock is recommended on load."
+        },
+        "profile": {
+          "type": "object",
+          "description": "Portable show profile snapshot with logical device roles, routes, transforms, and macros."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when published."
+        }
+      },
+      "required": [
+        "shareCode",
+        "ownerId",
+        "clientName",
+        "venueRoom",
+        "integratorCompany",
+        "commissioningNotes",
+        "lockOnClientLoad",
+        "profile",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserAccount"
+      },
+      "description": "Private owner-only account settings, password lock hash, and biometric device lockscreen configuration."
+    },
+    "/users/{userId}/showPresets/{presetId}": {
+      "schema": {
+        "$ref": "#/entities/ShowPreset"
+      },
+      "description": "Owner-only cloud-synced MIDI Director show presets shared between desktop and mobile."
+    },
+    "/users/{userId}/clientPresets/{packageId}": {
+      "schema": {
+        "$ref": "#/entities/ClientPreset"
+      },
+      "description": "Owner-only AV Integrator client preset packages synced across devices."
+    },
+    "/sharedPresets/{shareCode}": {
+      "schema": {
+        "$ref": "#/entities/SharedPreset"
+      },
+      "description": "Published preset snapshots addressed strictly by 6-character share code (get-by-code for signed-in users, list/delete owner-only)."
+    }
+  }
+}

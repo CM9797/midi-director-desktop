@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#090E17"/>
+  <defs>
+    <mask id="md-cutout">
+      <rect x="64" y="64" width="384" height="384" rx="84" fill="white"/>
+      <path d="M126 334V178H162L201 254L240 178H275V334H245V234L211 299H191L157 234V334H126Z" fill="black"/>
+      <path d="M298 178H342C383 178 406 204 406 256C406 308 383 334 342 334H298V178ZM329 206V306H341C364 306 375 290 375 256C375 222 364 206 341 206H329Z" fill="black"/>
+    </mask>
+  </defs>
+  <rect x="64" y="64" width="384" height="384" rx="84" fill="#22D3EE" mask="url(#md-cutout)"/>
+</svg>

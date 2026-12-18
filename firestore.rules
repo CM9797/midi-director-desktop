@@ -1,0 +1,372 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShareCode(code) {
+      return code is string && code.size() == 7 && code.matches('^[A-Z0-9]{4}-[A-Z0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Synchronized verbatim with firebase-blueprint.json)
+    // =========================================================================
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'email',
+          'displayName',
+          'activeProfileId',
+          'activeThemeId',
+          'appLockEnabled',
+          'appLockHash',
+          'appLockSalt',
+          'biometricEnabled',
+          'biometricCredentialId',
+          'cloudSeeded',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'email',
+          'displayName',
+          'activeProfileId',
+          'activeThemeId',
+          'appLockEnabled',
+          'appLockHash',
+          'appLockSalt',
+          'biometricEnabled',
+          'biometricCredentialId',
+          'cloudSeeded',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() <= 100
+        && data.activeProfileId is string && data.activeProfileId.size() <= 128
+        && data.activeThemeId is string && data.activeThemeId.size() <= 40
+        && data.appLockEnabled is bool
+        && data.appLockHash is string && data.appLockHash.size() <= 128
+        && data.appLockSalt is string && data.appLockSalt.size() <= 64
+        && data.biometricEnabled is bool
+        && data.biometricCredentialId is string && data.biometricCredentialId.size() <= 256
+        && data.cloudSeeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShowPreset(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'venue',
+          'description',
+          'ports',
+          'routes',
+          'transforms',
+          'macros',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'venue',
+          'description',
+          'ports',
+          'routes',
+          'transforms',
+          'macros',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.venue is string && data.venue.size() <= 160
+        && data.description is string && data.description.size() <= 500
+        && data.ports is list && data.ports.size() <= 64
+        && (data.ports.size() == 0 || data.ports[0] is map)
+        && data.routes is list && data.routes.size() <= 256
+        && (data.routes.size() == 0 || data.routes[0] is map)
+        && data.transforms is list && data.transforms.size() <= 128
+        && (data.transforms.size() == 0 || data.transforms[0] is map)
+        && data.macros is list && data.macros.size() <= 64
+        && (data.macros.size() == 0 || data.macros[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClientPreset(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'clientName',
+          'venueRoom',
+          'integratorCompany',
+          'supportContact',
+          'commissioningNotes',
+          'lockOnClientLoad',
+          'defaultSimpleView',
+          'includeWindowsStartup',
+          'profile',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'clientName',
+          'venueRoom',
+          'integratorCompany',
+          'supportContact',
+          'commissioningNotes',
+          'lockOnClientLoad',
+          'defaultSimpleView',
+          'includeWindowsStartup',
+          'profile',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120
+        && data.venueRoom is string && data.venueRoom.size() <= 120
+        && data.integratorCompany is string && data.integratorCompany.size() <= 120
+        && data.supportContact is string && data.supportContact.size() <= 160
+        && data.commissioningNotes is string && data.commissioningNotes.size() <= 1000
+        && data.lockOnClientLoad is bool
+        && data.defaultSimpleView is bool
+        && data.includeWindowsStartup is bool
+        && data.profile is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedPreset(data, shareCode) {
+      return data.keys().hasAll([
+          'shareCode',
+          'ownerId',
+          'clientName',
+          'venueRoom',
+          'integratorCompany',
+          'commissioningNotes',
+          'lockOnClientLoad',
+          'profile',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'shareCode',
+          'ownerId',
+          'clientName',
+          'venueRoom',
+          'integratorCompany',
+          'commissioningNotes',
+          'lockOnClientLoad',
+          'profile',
+          'createdAt'
+        ])
+        && isValidShareCode(data.shareCode)
+        && data.shareCode == shareCode
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120
+        && data.venueRoom is string && data.venueRoom.size() <= 120
+        && data.integratorCompany is string && data.integratorCompany.size() <= 120
+        && data.commissioningNotes is string && data.commissioningNotes.size() <= 1000
+        && data.lockOnClientLoad is bool
+        && data.profile is map
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // Private User Account & Lock Security Settings (PII strictly owner-only; no list)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update workstation preferences (active profile, theme, display name, seed flag)
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'activeProfileId',
+            'activeThemeId',
+            'cloudSeeded',
+            'updatedAt'
+          ])
+          ||
+          // Action 2: Update console password lock and/or mobile biometric lockscreen settings
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'appLockEnabled',
+            'appLockHash',
+            'appLockSalt',
+            'biometricEnabled',
+            'biometricCredentialId',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+
+      // Cloud-Synced Show Presets (Desktop + Mobile)
+      match /showPresets/{presetId} {
+        allow get: if isValidId(userId) && isValidId(presetId) && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isValidShowPreset(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isValidShowPreset(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'venue',
+            'description',
+            'ports',
+            'routes',
+            'transforms',
+            'macros',
+            'updatedAt'
+          ])
+          && parentUserExists(userId);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(presetId)
+          && existing().ownerId == request.auth.uid
+          && parentUserExists(userId);
+      }
+
+      // Cloud-Synced AV Integrator Client Preset Packages (Desktop + Mobile)
+      match /clientPresets/{packageId} {
+        allow get: if isValidId(userId) && isValidId(packageId) && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(packageId)
+          && isValidClientPreset(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(packageId)
+          && isValidClientPreset(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'clientName',
+            'venueRoom',
+            'integratorCompany',
+            'supportContact',
+            'commissioningNotes',
+            'lockOnClientLoad',
+            'defaultSimpleView',
+            'includeWindowsStartup',
+            'profile',
+            'updatedAt'
+          ])
+          && parentUserExists(userId);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(packageId)
+          && existing().ownerId == request.auth.uid
+          && parentUserExists(userId);
+      }
+    }
+
+    // 6-Character Shareable Presets (e.g. MIDI-94): exact get-by-code for signed-in users, no global enumeration
+    match /sharedPresets/{shareCode} {
+      allow get: if isSignedIn() && isValidShareCode(shareCode);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidShareCode(shareCode)
+        && isValidSharedPreset(incoming(), shareCode)
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser()
+        && isValidShareCode(shareCode)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

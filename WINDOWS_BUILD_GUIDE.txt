@@ -1,0 +1,49 @@
+MIDI DIRECTOR — DEVELOPER PACKAGING & DISTRIBUTION GUIDE
+=========================================================
+(For developers/integrators building installers — excluded from end-user apps)
+
+End-User Philosophy (Zero Terminal Windows)
+-------------------------------------------
+End users (church volunteers, theater crews, worship leaders) NEVER run scripts,
+PowerShell, or Command Prompt. They receive ONE standard Windows wizard file:
+  release\Midi Director Setup.exe
+
+Developer Build Artifacts
+-------------------------
+1. release\Midi Director Setup.exe
+   - Standard Windows NSIS Installer Wizard (x64)
+   - Desktop Shortcut + Start Menu Shortcut + Start Menu Uninstall Shortcut
+   - Registered in Windows Settings -> Apps -> Installed Apps
+   - Preserves %APPDATA%\MidiDirector\presets.json across updates and uninstalls
+2. release\latest.yml
+   - Metadata manifest used by built-in electron-updater for 1-click in-app updates
+3. assets\mobile\MidiDirector.apk (optional, built first with BUILD-ANDROID-APK.bat)
+   - Native Android remote companion bundled inside Setup.exe and served directly
+     over local booth Wi-Fi at http://[PC-LAN-IP]:8080/download/MidiDirector.apk
+
+Prerequisites (Developer Machine Only)
+--------------------------------------
+- Windows 10 or Windows 11 (64-bit)
+- Node.js 20 LTS or newer: https://nodejs.org
+- For Android .APK only: Android Studio (Android SDK + JDK 17)
+
+Step 1 (Optional): Build Native Android Companion .APK
+------------------------------------------------------
+1. Double-click BUILD-ANDROID-APK.bat
+2. It compiles the web bundle, syncs Capacitor (capacitor.config.json), runs Gradle,
+   and saves the APK to assets\mobile\MidiDirector.apk.
+
+Step 2: Build Windows Installer (Midi Director Setup.exe)
+---------------------------------------------------------
+1. Double-click BUILD-WINDOWS-APP.bat
+2. Wait ~1-2 minutes for npm install, Vite + Electron build, and electron-builder.
+3. Distribute ONLY release\Midi Director Setup.exe to your end users!
+
+Publishing Updates for Built-In Auto-Updater
+--------------------------------------------
+1. Increment "version" in package.json (e.g. "1.0.1").
+2. Run BUILD-WINDOWS-APP.bat.
+3. Upload BOTH release\Midi Director Setup.exe and release\latest.yml to your
+   GitHub Release (or custom HTTPS update server configured in Midi Director).
+4. Installed booth PCs can click "Check for Updates" inside Midi Director to
+   download in the background and restart to install automatically.

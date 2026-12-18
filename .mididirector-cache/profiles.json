@@ -1,0 +1,991 @@
+{
+  "schema": "midi-director-offline-cache-v2",
+  "activeProfileId": "qc-show-1797614168569",
+  "profiles": [
+    {
+      "id": "qc-show-1797614168569",
+      "name": "Sunday Morning Booth",
+      "venue": "Main Auditorium",
+      "description": "Quick Connect setup: Isaac’s iPad + WT Presenter -> QLC+",
+      "ports": [
+        {
+          "shortName": "Isaac’s iPad",
+          "direction": "duplex",
+          "transport": "rtpmidi",
+          "latencyMs": 0.1,
+          "muted": false,
+          "lastActivityAt": 0,
+          "networkPort": 5004,
+          "connected": true,
+          "role": "Auto-Discovered Wi-Fi Device (192.168.12.228)",
+          "name": "Isaac’s iPad",
+          "packetsOut": 0,
+          "autoMuteOnLoop": false,
+          "hostIp": "192.168.12.228",
+          "id": "qc-source-1797614168568-z9z0",
+          "packetsIn": 0
+        },
+        {
+          "latencyMs": 0.3,
+          "lastActivityAt": 0,
+          "direction": "duplex",
+          "shortName": "WT Presenter",
+          "transport": "loopback",
+          "id": "qc-source-1797614168568-fi3r",
+          "role": "Local Windows PC App · Lyric Slides & Automation",
+          "connected": true,
+          "autoMuteOnLoop": true,
+          "packetsOut": 0,
+          "name": "WorshipTools Presenter",
+          "muted": false,
+          "packetsIn": 0
+        },
+        {
+          "muted": false,
+          "connected": true,
+          "name": "QLC+ Lighting",
+          "latencyMs": 0,
+          "autoMuteOnLoop": true,
+          "direction": "duplex",
+          "shortName": "QLC+ Lighting",
+          "transport": "loopback",
+          "packetsIn": 0,
+          "id": "port-1797616639445-48z",
+          "lastActivityAt": 0,
+          "packetsOut": 0,
+          "role": "This PC App · Bidirectional Endpoint"
+        },
+        {
+          "name": "Midi Director -> Booth Apps",
+          "packetsIn": 0,
+          "packetsOut": 0,
+          "lastActivityAt": 0,
+          "isNativeDesktopPort": true,
+          "connected": false,
+          "muted": false,
+          "id": "native-tevm-out-booth",
+          "transport": "loopback",
+          "nativePortId": "tevm-out-booth",
+          "role": "Native Virtual MIDI Loopback Port",
+          "shortName": "Midi Director -> B",
+          "direction": "output",
+          "latencyMs": 0
+        }
+      ],
+      "routes": [
+        {
+          "enabled": true,
+          "filter": {
+            "allowCC": true,
+            "allowPC": true,
+            "sourceChannel": "all",
+            "allowNotes": true,
+            "delayMs": 0,
+            "targetChannel": "preserve",
+            "allowSysEx": true,
+            "velocityScale": 1,
+            "allowClock": false
+          },
+          "loopWarning": false,
+          "sourceId": "qc-source-1797614168568-z9z0",
+          "destinationId": "port-1797616639445-48z",
+          "id": "rt-1797616643398-nad",
+          "packetCount": 0,
+          "lastTriggeredAt": 0
+        },
+        {
+          "lastTriggeredAt": 0,
+          "id": "rt-1797616645513-sux",
+          "filter": {
+            "velocityScale": 1,
+            "allowNotes": true,
+            "allowSysEx": true,
+            "delayMs": 0,
+            "allowClock": false,
+            "sourceChannel": "all",
+            "allowCC": true,
+            "allowPC": true,
+            "targetChannel": "preserve"
+          },
+          "packetCount": 0,
+          "destinationId": "port-1797616639445-48z",
+          "sourceId": "qc-source-1797614168568-fi3r",
+          "enabled": true,
+          "loopWarning": false
+        }
+      ],
+      "transforms": [],
+      "macros": []
+    }
+  ],
+  "clientPackages": [
+    {
+      "id": "client-pkg-civic-theater",
+      "clientName": "Civic Performing Arts Center",
+      "venueRoom": "Mainstage Proscenium · QLab & ETC Eos",
+      "integratorCompany": "Meridian AV Integration",
+      "supportContact": "theater-ops@meridianav.example · (555) 204-8812",
+      "commissioningNotes": "Stage Manager USB Go-Box triggers QLab primary over Ethernet rtpMIDI, fanning MSC lighting cues to ETC Eos Ti and snapshot recalls to DiGiCo SD9.",
+      "lockOnClientLoad": true,
+      "defaultSimpleView": false,
+      "includeWindowsStartup": true,
+      "createdAt": "2026-12-16T02:50:12.879Z",
+      "profile": {
+        "ports": [
+          {
+            "jitterMs": 0.1,
+            "packetsOut": 112,
+            "direction": "duplex",
+            "role": "Ethernet rtpMIDI · Primary Show Mac",
+            "shortName": "QLab Master",
+            "name": "QLab Show Control",
+            "hostIp": "192.168.100.12",
+            "connected": true,
+            "bonjourName": "QLab-Primary._apple-midi._udp",
+            "id": "th-qlab",
+            "networkPort": 5004,
+            "lastActivityAt": 0,
+            "packetsIn": 842,
+            "latencyMs": 0.7,
+            "transport": "rtpmidi",
+            "muted": false
+          },
+          {
+            "latencyMs": 0.4,
+            "packetsIn": 214,
+            "transport": "hardware-usb",
+            "name": "SM Go-Button Box",
+            "connected": true,
+            "id": "th-sm-desk",
+            "lastActivityAt": 0,
+            "muted": false,
+            "shortName": "SM Go-Box",
+            "direction": "input",
+            "packetsOut": 0,
+            "hardwareConnector": "USB-MIDI",
+            "role": "USB-MIDI Hardware · Stage Manager Desk"
+          },
+          {
+            "transport": "loopback",
+            "latencyMs": 0.2,
+            "packetsIn": 0,
+            "role": "Local Virtual Loopback · Projection Mapping",
+            "connected": true,
+            "muted": false,
+            "shortName": "Resolume 7",
+            "lastActivityAt": 0,
+            "packetsOut": 510,
+            "direction": "duplex",
+            "autoMuteOnLoop": true,
+            "id": "th-loop-resolume",
+            "name": "Resolume Arena Bus"
+          },
+          {
+            "hostIp": "192.168.100.21",
+            "direction": "duplex",
+            "bonjourName": "ETC-Eos-Main._apple-midi._udp",
+            "id": "th-etc-eos",
+            "networkPort": 5004,
+            "lastActivityAt": 0,
+            "role": "Lighting Network rtpMIDI · MSC Target",
+            "jitterMs": 0.1,
+            "muted": false,
+            "packetsIn": 30,
+            "latencyMs": 0.8,
+            "transport": "rtpmidi",
+            "connected": true,
+            "name": "ETC Eos Ti Lighting",
+            "packetsOut": 890,
+            "shortName": "ETC Eos Ti"
+          },
+          {
+            "lastActivityAt": 0,
+            "packetsOut": 420,
+            "role": "Audio Network rtpMIDI · Snapshot Recall",
+            "direction": "duplex",
+            "id": "th-digico",
+            "name": "DiGiCo SD9 FOH",
+            "shortName": "DiGiCo SD9",
+            "bonjourName": "DiGiCo-FOH._apple-midi._udp",
+            "muted": false,
+            "jitterMs": 0.2,
+            "networkPort": 5008,
+            "connected": true,
+            "packetsIn": 14,
+            "latencyMs": 1,
+            "transport": "rtpmidi",
+            "hostIp": "192.168.100.31"
+          }
+        ],
+        "description": "High-precision theatrical MSC cue distribution linking Stage Manager console and QLab playback to ETC Eos lighting, DiGiCo SD9, and Resolume projection.",
+        "transforms": [
+          {
+            "enabled": true,
+            "name": "SM Go-Box Note C4 -> MSC GO Broadcast",
+            "targetChannel": 1,
+            "targetData1": 1,
+            "actionType": "convert-to-pc",
+            "id": "tr-th-1",
+            "hits": 82,
+            "matchType": "Note On",
+            "matchChannel": 1,
+            "targetData2": 0,
+            "sourcePortId": "th-sm-desk",
+            "matchData1": 72
+          }
+        ],
+        "name": "Theater Mainstage — Act I",
+        "venue": "Proscenium Booth · QLab & ETC Eos",
+        "id": "theater-mainstage",
+        "routes": [
+          {
+            "lastTriggeredAt": 0,
+            "enabled": true,
+            "id": "rt-th-1",
+            "label": "MSC Lighting Cues",
+            "filter": {
+              "velocityScale": 1,
+              "targetChannel": "preserve",
+              "sourceChannel": "all",
+              "delayMs": 0,
+              "allowCC": true,
+              "allowClock": false,
+              "allowSysEx": true,
+              "allowNotes": true,
+              "allowPC": true
+            },
+            "sourceId": "th-qlab",
+            "packetCount": 610,
+            "destinationId": "th-etc-eos"
+          },
+          {
+            "packetCount": 380,
+            "sourceId": "th-qlab",
+            "destinationId": "th-digico",
+            "enabled": true,
+            "lastTriggeredAt": 0,
+            "id": "rt-th-2",
+            "label": "Audio Snapshot Recall",
+            "filter": {
+              "allowCC": true,
+              "allowPC": true,
+              "targetChannel": "preserve",
+              "velocityScale": 1,
+              "allowNotes": true,
+              "sourceChannel": "all",
+              "allowSysEx": true,
+              "delayMs": 0,
+              "allowClock": false
+            }
+          },
+          {
+            "packetCount": 410,
+            "lastTriggeredAt": 0,
+            "filter": {
+              "targetChannel": "preserve",
+              "velocityScale": 1,
+              "sourceChannel": "all",
+              "delayMs": 0,
+              "allowCC": true,
+              "allowNotes": true,
+              "allowSysEx": true,
+              "allowClock": false,
+              "allowPC": true
+            },
+            "id": "rt-th-3",
+            "enabled": true,
+            "label": "Backdrop Projection Cues",
+            "destinationId": "th-loop-resolume",
+            "sourceId": "th-qlab"
+          },
+          {
+            "lastTriggeredAt": 0,
+            "sourceId": "th-sm-desk",
+            "enabled": true,
+            "filter": {
+              "allowPC": true,
+              "allowCC": true,
+              "sourceChannel": "all",
+              "targetChannel": "preserve",
+              "velocityScale": 1,
+              "delayMs": 0,
+              "allowNotes": true,
+              "allowClock": false,
+              "allowSysEx": true
+            },
+            "packetCount": 214,
+            "id": "rt-th-4",
+            "destinationId": "th-qlab",
+            "label": "Stage Manager GO Trigger"
+          }
+        ],
+        "macros": [
+          {
+            "description": "House out, triggers ETC Eos Cue 101, loads DiGiCo Overture snapshot, and starts Resolume Act I scrim video.",
+            "steps": [
+              {
+                "channel": 1,
+                "summary": "ETC Eos: MSC GO Cue 101 (Curtain Up)",
+                "data2": 1,
+                "messageType": "MSC Cue",
+                "data1": 101,
+                "destinationId": "th-etc-eos"
+              },
+              {
+                "data2": 0,
+                "data1": 10,
+                "messageType": "Program Change",
+                "channel": 1,
+                "summary": "DiGiCo SD9: Snapshot 11 (Orchestra Pit)",
+                "destinationId": "th-digico"
+              },
+              {
+                "messageType": "Note On",
+                "summary": "Resolume: Trigger Scrim Layer 1",
+                "channel": 1,
+                "destinationId": "th-loop-resolume",
+                "data2": 127,
+                "data1": 60
+              }
+            ],
+            "id": "macro-th-curtain",
+            "category": "Theater",
+            "name": "Act I — Curtain Up",
+            "hotkey": "F1"
+          },
+          {
+            "category": "Theater",
+            "steps": [
+              {
+                "channel": 1,
+                "summary": "ETC Eos: MSC GO Cue 200 (Intermission)",
+                "messageType": "MSC Cue",
+                "data1": 200,
+                "destinationId": "th-etc-eos",
+                "data2": 1
+              },
+              {
+                "data1": 64,
+                "destinationId": "th-loop-resolume",
+                "data2": 127,
+                "channel": 1,
+                "summary": "Resolume: Intermission Still",
+                "messageType": "Note On"
+              }
+            ],
+            "description": "Brings house lights to 80%, fades orchestra mute group, and posts Intermission graphic.",
+            "name": "Intermission House Lights",
+            "hotkey": "F2",
+            "id": "macro-th-intermission"
+          }
+        ]
+      }
+    },
+    {
+      "id": "client-pkg-grace-sanctuary",
+      "clientName": "Grace Fellowship Church",
+      "venueRoom": "Main Sanctuary · WorshipTools + Lighting",
+      "integratorCompany": "Meridian AV Integration",
+      "supportContact": "support@meridianav.example · (555) 204-8810",
+      "commissioningNotes": "Prime on Stage iPad (Wi-Fi) and Presenter on Booth PC both trigger Local Onyx Lighting and relay to the FOH Lighting Desk & Dante console. Leave Show Lock ON during Sunday services.",
+      "lockOnClientLoad": true,
+      "defaultSimpleView": true,
+      "includeWindowsStartup": true,
+      "createdAt": "2026-12-16T02:50:12.668Z",
+      "profile": {
+        "transforms": [
+          {
+            "name": "Presenter Note C3 -> Lighting Scene Ch.2",
+            "targetData1": 60,
+            "actionType": "remap-channel",
+            "hits": 318,
+            "sourcePortId": "wt-presenter-local",
+            "targetChannel": 2,
+            "enabled": true,
+            "id": "tr-1",
+            "targetData2": 127,
+            "matchType": "Note On",
+            "matchChannel": 1,
+            "matchData1": 60
+          },
+          {
+            "name": "Bluetooth Stage Pedal Note C3 -> Dante Mixer Scene PC #12",
+            "matchData1": 60,
+            "targetData1": 11,
+            "hits": 29,
+            "enabled": true,
+            "matchType": "Note On",
+            "sourcePortId": "ble-stage-pedal",
+            "actionType": "convert-to-pc",
+            "targetChannel": 1,
+            "id": "tr-2",
+            "targetData2": 0,
+            "matchChannel": 1
+          },
+          {
+            "actionType": "block",
+            "matchChannel": "all",
+            "targetData2": 0,
+            "sourcePortId": "any",
+            "enabled": true,
+            "name": "Strip MIDI Clock From Audio Console",
+            "matchData1": "any",
+            "targetChannel": 1,
+            "matchType": "Clock",
+            "targetData1": 0,
+            "id": "tr-3",
+            "hits": 1840
+          }
+        ],
+        "venue": "Main Sanctuary · Local PC + Wi-Fi + BLE + Dante + NDI",
+        "name": "WorshipTools & All-Transport Booth",
+        "routes": [
+          {
+            "id": "rt-prime-local-lights",
+            "destinationId": "out-lighting-local",
+            "sourceId": "wt-prime-ipad",
+            "lastTriggeredAt": 0,
+            "packetCount": 640,
+            "label": "Prime iPad -> Local Lighting Scenes",
+            "enabled": true,
+            "filter": {
+              "allowSysEx": true,
+              "allowCC": true,
+              "allowClock": false,
+              "allowPC": true,
+              "allowNotes": true,
+              "targetChannel": 1,
+              "velocityScale": 1,
+              "sourceChannel": 1,
+              "delayMs": 0
+            }
+          },
+          {
+            "id": "rt-prime-wifi-lights",
+            "sourceId": "wt-prime-ipad",
+            "filter": {
+              "targetChannel": 1,
+              "velocityScale": 1,
+              "delayMs": 0,
+              "sourceChannel": 1,
+              "allowSysEx": true,
+              "allowPC": true,
+              "allowClock": false,
+              "allowCC": true,
+              "allowNotes": true
+            },
+            "enabled": true,
+            "label": "Prime iPad -> Remote Wi-Fi Lighting Relay",
+            "lastTriggeredAt": 0,
+            "packetCount": 640,
+            "destinationId": "net-remote-lighting"
+          },
+          {
+            "destinationId": "wt-presenter-local",
+            "sourceId": "wt-prime-ipad",
+            "filter": {
+              "allowNotes": true,
+              "allowSysEx": true,
+              "sourceChannel": 2,
+              "allowClock": false,
+              "delayMs": 0,
+              "targetChannel": 2,
+              "velocityScale": 1,
+              "allowCC": true,
+              "allowPC": true
+            },
+            "id": "rt-prime-presenter",
+            "label": "Prime iPad -> Auto-Advance Presenter Slides",
+            "lastTriggeredAt": 0,
+            "packetCount": 280,
+            "enabled": true
+          },
+          {
+            "id": "rt-presenter-local-lights",
+            "sourceId": "wt-presenter-local",
+            "enabled": true,
+            "filter": {
+              "allowPC": true,
+              "allowCC": true,
+              "delayMs": 0,
+              "allowNotes": true,
+              "targetChannel": "preserve",
+              "velocityScale": 1,
+              "allowSysEx": true,
+              "sourceChannel": "all",
+              "allowClock": false
+            },
+            "label": "Presenter Slide Note -> Local Lighting Scene",
+            "destinationId": "out-lighting-local",
+            "packetCount": 416,
+            "lastTriggeredAt": 0
+          },
+          {
+            "enabled": true,
+            "packetCount": 416,
+            "label": "Presenter Slide Note -> Back Over Wi-Fi to Lighting Desk",
+            "id": "rt-presenter-wifi-lights",
+            "sourceId": "wt-presenter-local",
+            "lastTriggeredAt": 0,
+            "filter": {
+              "sourceChannel": "all",
+              "delayMs": 0,
+              "targetChannel": "preserve",
+              "velocityScale": 1,
+              "allowCC": true,
+              "allowClock": false,
+              "allowSysEx": true,
+              "allowNotes": true,
+              "allowPC": true
+            },
+            "destinationId": "net-remote-lighting"
+          },
+          {
+            "enabled": true,
+            "id": "rt-presenter-ndi",
+            "packetCount": 190,
+            "sourceId": "wt-presenter-local",
+            "lastTriggeredAt": 0,
+            "label": "Presenter Lower Thirds -> NDI Video Switcher Cut",
+            "destinationId": "ndi-video-switcher",
+            "filter": {
+              "delayMs": 0,
+              "targetChannel": "preserve",
+              "velocityScale": 1,
+              "sourceChannel": "all",
+              "allowNotes": true,
+              "allowPC": true,
+              "allowCC": true,
+              "allowClock": false,
+              "allowSysEx": true
+            }
+          },
+          {
+            "filter": {
+              "allowNotes": true,
+              "sourceChannel": "all",
+              "allowSysEx": true,
+              "delayMs": 0,
+              "allowClock": false,
+              "targetChannel": "preserve",
+              "velocityScale": 1,
+              "allowCC": true,
+              "allowPC": true
+            },
+            "enabled": true,
+            "id": "rt-ble-local-lights",
+            "destinationId": "out-lighting-local",
+            "lastTriggeredAt": 0,
+            "label": "Bluetooth Pedal -> Instant Stage Wash Hit",
+            "sourceId": "ble-stage-pedal",
+            "packetCount": 148
+          },
+          {
+            "filter": {
+              "allowPC": true,
+              "sourceChannel": "all",
+              "allowCC": true,
+              "targetChannel": "preserve",
+              "velocityScale": 1,
+              "delayMs": 0,
+              "allowNotes": true,
+              "allowClock": false,
+              "allowSysEx": true
+            },
+            "destinationId": "dante-foh-mixer",
+            "enabled": true,
+            "sourceId": "ble-stage-pedal",
+            "lastTriggeredAt": 0,
+            "packetCount": 92,
+            "label": "Bluetooth Pedal -> Vocal FX Mute on Dante Console",
+            "id": "rt-ble-dante-mixer"
+          },
+          {
+            "packetCount": 120,
+            "filter": {
+              "allowPC": true,
+              "allowNotes": true,
+              "allowClock": false,
+              "sourceChannel": "all",
+              "allowSysEx": true,
+              "allowCC": true,
+              "targetChannel": "preserve",
+              "velocityScale": 1,
+              "delayMs": 0
+            },
+            "sourceId": "hw-din-keys",
+            "lastTriggeredAt": 0,
+            "destinationId": "out-lighting-local",
+            "id": "rt-din-local-lights",
+            "enabled": true,
+            "label": "5-Pin DIN Keys -> Synced Lighting Accent"
+          },
+          {
+            "enabled": true,
+            "label": "USB FOH Faders -> Dante Mixer Scenes",
+            "sourceId": "hw-foh-controller",
+            "id": "rt-hw-dante",
+            "destinationId": "dante-foh-mixer",
+            "packetCount": 84,
+            "lastTriggeredAt": 0,
+            "filter": {
+              "sourceChannel": "all",
+              "velocityScale": 1,
+              "targetChannel": "preserve",
+              "delayMs": 0,
+              "allowNotes": true,
+              "allowCC": true,
+              "allowPC": true,
+              "allowSysEx": true,
+              "allowClock": false
+            }
+          }
+        ],
+        "macros": [
+          {
+            "steps": [
+              {
+                "channel": 1,
+                "summary": "WT Presenter: Launch Worship Opener Slide",
+                "messageType": "Note On",
+                "destinationId": "wt-presenter-local",
+                "data2": 127,
+                "data1": 36
+              },
+              {
+                "channel": 1,
+                "summary": "Local Lighting: Activate Scene 04 (Worship Blue/Amber)",
+                "destinationId": "out-lighting-local",
+                "data2": 127,
+                "data1": 48,
+                "messageType": "Note On"
+              },
+              {
+                "data1": 10,
+                "data2": 1,
+                "messageType": "MSC Cue",
+                "channel": 2,
+                "summary": "Wi-Fi Lighting Desk: MSC GO Cue 10",
+                "destinationId": "net-remote-lighting",
+                "delayMs": 25
+              },
+              {
+                "destinationId": "dante-foh-mixer",
+                "data1": 1,
+                "data2": 0,
+                "messageType": "Program Change",
+                "channel": 1,
+                "summary": "Dante FOH Mixer: Recall Scene 02 (Full Band)"
+              },
+              {
+                "data1": 20,
+                "data2": 127,
+                "channel": 3,
+                "summary": "NDI Switcher: Cut to Wide Sanctuary Cam",
+                "delayMs": 40,
+                "messageType": "Control Change",
+                "destinationId": "ndi-video-switcher"
+              }
+            ],
+            "name": "Worship Set Opener",
+            "id": "macro-worship-opener",
+            "description": "Triggers Presenter opener slide, activates Local Lighting & Wi-Fi Desk Worship Wash, recalls Band Mix on FOH audio, and cuts OBS to Wide Sanctuary.",
+            "category": "Worship",
+            "hotkey": "F1"
+          },
+          {
+            "hotkey": "F2",
+            "name": "Sermon / Speaker Transition",
+            "category": "Sermon",
+            "description": "Loads Presenter sermon notes, switches local lighting to warm podium key light, unmutes Pastor mic scene, and cuts broadcast to Center Tight.",
+            "steps": [
+              {
+                "data1": 52,
+                "messageType": "Note On",
+                "data2": 127,
+                "destinationId": "wt-presenter-local",
+                "channel": 1,
+                "summary": "WT Presenter: Load Sermon Notes"
+              },
+              {
+                "destinationId": "out-lighting-local",
+                "data1": 60,
+                "data2": 127,
+                "messageType": "Note On",
+                "channel": 1,
+                "summary": "Local Lighting: Warm Podium Key Scene"
+              },
+              {
+                "destinationId": "dante-foh-mixer",
+                "data2": 0,
+                "data1": 4,
+                "messageType": "Program Change",
+                "channel": 1,
+                "summary": "Dante FOH Mixer: Recall Scene 05 (Pastor Lav)"
+              },
+              {
+                "destinationId": "ndi-video-switcher",
+                "data1": 21,
+                "summary": "NDI Switcher: Cut to Camera 2 (Podium Tight)",
+                "channel": 3,
+                "messageType": "Control Change",
+                "data2": 127
+              }
+            ],
+            "id": "macro-sermon-look"
+          },
+          {
+            "steps": [
+              {
+                "data1": 24,
+                "channel": 1,
+                "summary": "WT Presenter: Start Announcement Loop",
+                "data2": 127,
+                "destinationId": "wt-presenter-local",
+                "messageType": "Note On"
+              },
+              {
+                "messageType": "Note On",
+                "channel": 1,
+                "summary": "Local Lighting: House Walk-In 65%",
+                "destinationId": "out-lighting-local",
+                "data1": 30,
+                "data2": 127
+              },
+              {
+                "summary": "Wi-Fi Lighting Desk: MSC GO Cue 1",
+                "channel": 2,
+                "messageType": "MSC Cue",
+                "destinationId": "net-remote-lighting",
+                "data2": 1,
+                "data1": 1
+              },
+              {
+                "data1": 0,
+                "data2": 0,
+                "summary": "Dante FOH Mixer: Recall Scene 01 (Walk-In BGM)",
+                "channel": 1,
+                "messageType": "Program Change",
+                "destinationId": "dante-foh-mixer"
+              }
+            ],
+            "name": "Pre-Service Walk-In",
+            "description": "Starts Presenter announcement loop, brings house lights to 65% warm pre-show on both local & Wi-Fi lighting, and recalls ambient house audio.",
+            "id": "macro-house-walkin",
+            "hotkey": "F3",
+            "category": "Broadcast"
+          },
+          {
+            "hotkey": "F12",
+            "name": "Stage Clear & Safe Mute",
+            "category": "Safety",
+            "description": "Clears Presenter displays, sets safe work lights across local and Wi-Fi lighting rigs, and mutes stage playback on Dante audio.",
+            "steps": [
+              {
+                "data1": 12,
+                "data2": 127,
+                "summary": "WT Presenter: Clear All Layers",
+                "channel": 1,
+                "destinationId": "wt-presenter-local",
+                "messageType": "Note On"
+              },
+              {
+                "destinationId": "out-lighting-local",
+                "data2": 127,
+                "data1": 99,
+                "messageType": "Note On",
+                "summary": "Local Lighting: Safe Work Light Scene",
+                "channel": 1
+              },
+              {
+                "summary": "Dante FOH Mixer: All Sound Off / Safe Mute",
+                "channel": 1,
+                "messageType": "Control Change",
+                "data2": 0,
+                "destinationId": "dante-foh-mixer",
+                "data1": 120
+              }
+            ],
+            "id": "macro-emergency-blackout"
+          }
+        ],
+        "description": "Receives MIDI simultaneously from Prime on iPad (Wi-Fi), Presenter (Local PC), Bluetooth stage controllers, and 5-Pin DIN / USB hardware—merging and broadcasting to local lighting software, Dante mixers, NDI video switchers, and Wi-Fi devices with zero limitations.",
+        "ports": [
+          {
+            "networkPort": 5004,
+            "hostIp": "10.10.24.48",
+            "bonjourName": "Worship-iPad-Prime._apple-midi._udp",
+            "jitterMs": 0.2,
+            "name": "Prime by WorshipTools (iPad)",
+            "lastActivityAt": 0,
+            "muted": false,
+            "direction": "duplex",
+            "packetsOut": 112,
+            "networkInterface": "Production Wi-Fi 5GHz",
+            "shortName": "Prime (iPad)",
+            "transport": "rtpmidi",
+            "packetsIn": 842,
+            "latencyMs": 1.9,
+            "role": "Wi-Fi rtpMIDI · Stage iPad Multitrack Cues",
+            "id": "wt-prime-ipad",
+            "connected": true
+          },
+          {
+            "direction": "duplex",
+            "id": "wt-presenter-local",
+            "role": "Local Virtual Loopback · Slides & Scene Notes",
+            "lastActivityAt": 0,
+            "name": "Presenter by WorshipTools",
+            "connected": true,
+            "muted": false,
+            "packetsIn": 416,
+            "transport": "loopback",
+            "latencyMs": 0.1,
+            "packetsOut": 290,
+            "shortName": "WT Presenter",
+            "autoMuteOnLoop": true
+          },
+          {
+            "muted": false,
+            "role": "Bluetooth LE MIDI · Wireless MD / Guitarist Trigger",
+            "bleDeviceId": "WIDI-Stage-Pedal-A4",
+            "lastActivityAt": 0,
+            "id": "ble-stage-pedal",
+            "direction": "duplex",
+            "signalStrengthDbm": -54,
+            "transport": "bluetooth",
+            "packetsOut": 22,
+            "latencyMs": 6.4,
+            "packetsIn": 186,
+            "connected": true,
+            "name": "Bluetooth Stage Foot Pedal (BLE)",
+            "shortName": "BLE Pedal"
+          },
+          {
+            "hardwareConnector": "5-Pin DIN",
+            "shortName": "5-Pin DIN In/Out",
+            "transport": "hardware-din",
+            "packetsIn": 312,
+            "latencyMs": 0.8,
+            "muted": false,
+            "midiThruEnabled": true,
+            "name": "5-Pin DIN MIDI Interface (Port 1)",
+            "connected": true,
+            "role": "5-Pin DIN Hardware Port · Stage Keys & Hardware Thru",
+            "lastActivityAt": 0,
+            "packetsOut": 145,
+            "id": "hw-din-keys",
+            "direction": "duplex"
+          },
+          {
+            "packetsOut": 40,
+            "direction": "duplex",
+            "muted": false,
+            "role": "USB-MIDI Hardware · FOH Control Surface",
+            "id": "hw-foh-controller",
+            "connected": true,
+            "name": "USB-MIDI Booth Fader Bank",
+            "latencyMs": 0.4,
+            "transport": "hardware-usb",
+            "packetsIn": 84,
+            "shortName": "USB FOH Pad",
+            "lastActivityAt": 0,
+            "hardwareConnector": "USB-MIDI"
+          },
+          {
+            "lastActivityAt": 0,
+            "id": "out-lighting-local",
+            "direction": "duplex",
+            "packetsOut": 1420,
+            "name": "Local Lighting Software (Onyx / Lightkey)",
+            "latencyMs": 0.2,
+            "packetsIn": 0,
+            "transport": "loopback",
+            "autoMuteOnLoop": true,
+            "role": "Local Virtual Loopback · Same-PC DMX Scenes",
+            "connected": true,
+            "muted": false,
+            "shortName": "Lighting App"
+          },
+          {
+            "name": "FOH Lighting Desk (Wi-Fi / LAN)",
+            "direction": "duplex",
+            "packetsOut": 980,
+            "jitterMs": 0.2,
+            "bonjourName": "FOH-Lighting-Desk._apple-midi._udp",
+            "networkPort": 5004,
+            "packetsIn": 32,
+            "transport": "rtpmidi",
+            "latencyMs": 1.2,
+            "lastActivityAt": 0,
+            "id": "net-remote-lighting",
+            "muted": false,
+            "hostIp": "10.10.20.15",
+            "connected": true,
+            "networkInterface": "FOH Ethernet LAN",
+            "role": "Wi-Fi / LAN rtpMIDI · Remote Console Relay",
+            "shortName": "Wi-Fi Lights"
+          },
+          {
+            "shortName": "Dante Mixer",
+            "id": "dante-foh-mixer",
+            "muted": false,
+            "networkPort": 5006,
+            "connected": true,
+            "role": "Dante Primary VLAN 20 · Scene Recall & Mute Groups",
+            "lastActivityAt": 0,
+            "hostIp": "10.10.20.10",
+            "packetsIn": 94,
+            "transport": "dante",
+            "latencyMs": 0.9,
+            "name": "Dante FOH Audio Console (Rivage / SQ)",
+            "networkInterface": "Dante Primary NIC",
+            "packetsOut": 430,
+            "direction": "duplex",
+            "jitterMs": 0.1
+          },
+          {
+            "networkPort": 5961,
+            "role": "NDI Network Bridge · Camera Cuts, Tally & Lower Thirds",
+            "hostIp": "10.10.30.25",
+            "shortName": "NDI Switcher",
+            "id": "ndi-video-switcher",
+            "muted": false,
+            "packetsIn": 48,
+            "transport": "ndi",
+            "latencyMs": 1.4,
+            "lastActivityAt": 0,
+            "connected": true,
+            "packetsOut": 365,
+            "jitterMs": 0.2,
+            "name": "NDI Broadcast Switcher (vMix / TriCaster)",
+            "direction": "duplex",
+            "networkInterface": "NDI Production VLAN 30"
+          }
+        ],
+        "id": "worshiptools-unified-booth"
+      }
+    }
+  ],
+  "winConfig": {
+    "startWithWindows": true,
+    "launchMinimizedToTray": true,
+    "launchMinimizedAutoLoadLast": true,
+    "runAsBackgroundService": true,
+    "highPriorityMidiThread": true,
+    "ultraLightLegacyMode": false,
+    "autoMuteLoopbackStorm": true,
+    "loopStormThresholdPerSec": 180,
+    "bonjourAutoDiscover": true,
+    "bleMidiAdvertise": true,
+    "danteMidiBridgeEnabled": true,
+    "ndiDiscoveryBridgeEnabled": true,
+    "exposeToLocalWindowsApps": true,
+    "broadcastDeviceName": "FOH-Booth-MIDI-Director",
+    "rtpMidiDefaultPort": 5004,
+    "showTrayNotifications": false,
+    "autoReconnectPeers": true,
+    "showLockPin": "1984"
+  },
+  "cachedAt": "2026-12-18T18:17:38.765Z"
+}

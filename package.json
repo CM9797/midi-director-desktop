@@ -1,0 +1,137 @@
+{
+  "name": "midi-director",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Unified Windows MIDI router, show control hub, and local Wi-Fi mobile remote for AV integrators and live booths.",
+  "type": "module",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "start": "electron .",
+    "start:web": "node server.ts",
+    "build": "vite build",
+    "build:electron": "node scripts/build-electron.mjs",
+    "electron:dev": "npm run build:electron && electron .",
+    "dist": "npm run build && npm run build:electron && electron-builder --win",
+    "dist:win": "npm run build && npm run build:electron && npx --yes electron-builder --win nsis portable --x64",
+    "dist:win:installer": "npm run build && npm run build:electron && npx --yes electron-builder --win nsis --x64",
+    "dist:win:portable": "npm run build && npm run build:electron && npx --yes electron-builder --win portable --x64",
+    "cap:sync": "npm run build && npx cap sync",
+    "cap:android": "npm run build && npx cap sync android && npx cap open android",
+    "cap:ios": "npm run build && npx cap sync ios && npx cap open ios",
+    "preview": "vite preview",
+    "clean": "rm -rf dist dist-electron release server.js",
+    "lint": "tsc --noEmit"
+  },
+  "build": {
+    "appId": "com.mididirector.app",
+    "productName": "Midi Director",
+    "copyright": "Copyright © Midi Director",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "assets/**/*",
+      "public/**/*",
+      "firebase-applet-config.json",
+      "package.json",
+      "!BUILD-WINDOWS-APP.bat",
+      "!BUILD-ANDROID-APK.bat",
+      "!*.bat",
+      "!*.ps1",
+      "!WINDOWS_BUILD_GUIDE.txt",
+      "!android/**/*",
+      "!ios/**/*",
+      "!scripts/**/*"
+    ],
+    "npmRebuild": false,
+    "asarUnpack": [
+      "node_modules/koffi/**/*",
+      "node_modules/jzz/**/*",
+      "node_modules/osc/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/drivers",
+        "to": "drivers",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "YOUR-GITHUB-USERNAME",
+        "repo": "midi-director-desktop",
+        "releaseType": "release"
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "guid": "com.mididirector.app",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Midi Director",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "uninstallDisplayName": "Midi Director",
+      "artifactName": "Midi Director Setup.exe",
+      "include": "build/installer.nsh"
+    }
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@google/genai": "^2.4.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/qrcode": "^1.5.6",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.1.1",
+    "dotenv": "^17.2.3",
+    "electron-updater": "^6.8.11",
+    "eslint": "^10.17.0",
+    "express": "^4.21.2",
+    "firebase": "^13.5.1",
+    "jzz": "^1.9.6",
+    "koffi": "^3.5.1",
+    "lucide-react": "^0.546.0",
+    "osc": "^2.4.5",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "vite": "^8.3.0",
+    "vite-plugin-pwa": "^2.0.0",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.4.21",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.0",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2"
+  }
+}

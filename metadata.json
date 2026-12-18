@@ -1,0 +1,6 @@
+{
+  "name": "MIDI Director",
+  "description": "All-in-one lightweight Windows MIDI workstation combining virtual loopback, Wi-Fi rtpMIDI networking, and multi-destination matrix routing for live AV booths, churches, and theaters.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

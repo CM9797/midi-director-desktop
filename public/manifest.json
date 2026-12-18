@@ -1,0 +1,33 @@
+{
+  "id": "/?mode=mobile",
+  "name": "Midi Director Remote",
+  "short_name": "Midi Remote",
+  "description": "Zero-config Wi-Fi stage remote & standalone MIDI pad for churches, theaters, and live production booths.",
+  "start_url": "/?mode=mobile",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#090E17",
+  "background_color": "#090E17",
+  "categories": ["music", "utilities", "productivity"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -1,0 +1,215 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Semantic workstation surface tokens (Default: FOH Obsidian) */
+  --color-canvas: #090e17;
+  --color-sidebar: #0d1422;
+  --color-surface: #101827;
+  --color-well: #0b111c;
+  --color-chrome: #0c1320;
+}
+
+/* ============================================================================
+   MIDI DIRECTOR THEME TOKEN PACKS
+   Zero-overhead CSS variable overrides — instant switch, 0% CPU cost.
+   ============================================================================ */
+
+/* 1. FOH Obsidian (Default) */
+html[data-theme="foh-obsidian"] {
+  --color-canvas: #090e17;
+  --color-sidebar: #0d1422;
+  --color-surface: #101827;
+  --color-well: #0b111c;
+  --color-chrome: #0c1320;
+  --color-cyan-500: #06b6d4;
+  --color-cyan-400: #22d3ee;
+  --color-cyan-300: #67e8f9;
+  --color-cyan-200: #a5f3fc;
+  --color-cyan-100: #cffafe;
+}
+
+/* 2. Daylight Rack (Crisp Light Commissioning Mode) */
+html[data-theme="studio-slate"] {
+  --color-canvas: #eef2f7;
+  --color-sidebar: #ffffff;
+  --color-surface: #ffffff;
+  --color-well: #f6f8fb;
+  --color-chrome: #e9eff6;
+
+  --color-cyan-500: #0284c7;
+  --color-cyan-400: #0369a1;
+  --color-cyan-300: #0369a1;
+  --color-cyan-200: #0c4a6e;
+  --color-cyan-100: #0c4a6e;
+
+  /* Remap neutral ink & hairline borders cleanly for daylight readability */
+  --color-slate-50: #0b1220;
+  --color-slate-100: #0f172a;
+  --color-slate-200: #1e293b;
+  --color-slate-300: #334155;
+  --color-slate-400: #475569;
+  --color-slate-500: #64748b;
+  --color-slate-600: #94a3b8;
+  --color-slate-700: #cbd5e1;
+  --color-slate-800: #d8e1ec;
+  --color-slate-900: #e7edf5;
+  /* Primary CTA button text stays pure white on deep blue #0284c7 */
+  --color-slate-950: #ffffff;
+}
+
+/* 3. Mega Church Sanctuary (Velvet Midnight + Warm Stage Gold) */
+html[data-theme="megachurch-broadcast"] {
+  --color-canvas: #0c0a15;
+  --color-sidebar: #110e1d;
+  --color-surface: #161224;
+  --color-well: #0f0c1a;
+  --color-chrome: #130f20;
+  --color-cyan-500: #f59e0b;
+  --color-cyan-400: #fbbf24;
+  --color-cyan-300: #fcd34d;
+  --color-cyan-200: #fde68a;
+  --color-cyan-100: #fef3c7;
+  --color-slate-800: #26203a;
+  --color-slate-700: #352d4f;
+}
+
+/* 4. AV Integrator Blueprint (Architectural CAD Navy + Schematic Blue) */
+html[data-theme="av-integrator"] {
+  --color-canvas: #06101b;
+  --color-sidebar: #091625;
+  --color-surface: #0c1c2e;
+  --color-well: #081320;
+  --color-chrome: #0a1828;
+  --color-cyan-500: #0ea5e9;
+  --color-cyan-400: #38bdf8;
+  --color-cyan-300: #7dd3fc;
+  --color-cyan-200: #bae6fd;
+  --color-cyan-100: #e0f2fe;
+  --color-slate-800: #1b314a;
+  --color-slate-700: #264363;
+}
+
+/* 5. Seasoned FOH Console (Matte Carbon Hardware + Metering Emerald) */
+html[data-theme="seasoned-engineer"] {
+  --color-canvas: #101214;
+  --color-sidebar: #15181b;
+  --color-surface: #191c20;
+  --color-well: #121518;
+  --color-chrome: #16191d;
+  --color-cyan-500: #10b981;
+  --color-cyan-400: #34d399;
+  --color-cyan-300: #6ee7b7;
+  --color-cyan-200: #a7f3d0;
+  --color-cyan-100: #d1fae5;
+  --color-slate-800: #262b31;
+  --color-slate-700: #353c45;
+}
+
+/* 6. Tech Head Oscilloscope (Pitch Black Terminal + Phosphor Lime) */
+html[data-theme="tech-head"] {
+  --color-canvas: #050a07;
+  --color-sidebar: #08100b;
+  --color-surface: #0b150e;
+  --color-well: #070d09;
+  --color-chrome: #09120c;
+  --color-cyan-500: #84cc16;
+  --color-cyan-400: #a3e635;
+  --color-cyan-300: #bef264;
+  --color-cyan-200: #d9f99d;
+  --color-cyan-100: #ecfccb;
+  --color-slate-800: #192b1e;
+  --color-slate-700: #243e2b;
+}
+
+/* 7. Touring Roadcase (Rock & Metal — Matte Charcoal + Tube-Amp Crimson) */
+html[data-theme="rock-metal"] {
+  --color-canvas: #11090a;
+  --color-sidebar: #160c0e;
+  --color-surface: #1c1012;
+  --color-well: #140b0c;
+  --color-chrome: #190e10;
+  --color-cyan-500: #ef4444;
+  --color-cyan-400: #f87171;
+  --color-cyan-300: #fca5a5;
+  --color-cyan-200: #fecaca;
+  --color-cyan-100: #fee2e2;
+  --color-slate-800: #331c20;
+  --color-slate-700: #47272d;
+}
+
+/* 8. Theater DMX Ultraviolet (Blackout Proscenium + Stage Violet) */
+html[data-theme="theater-dmx"] {
+  --color-canvas: #0c0816;
+  --color-sidebar: #110c1f;
+  --color-surface: #161026;
+  --color-well: #0f0a1b;
+  --color-chrome: #140e23;
+  --color-cyan-500: #a855f7;
+  --color-cyan-400: #c084fc;
+  --color-cyan-300: #d8b4fe;
+  --color-cyan-200: #e9d5ff;
+  --color-cyan-100: #f3e8ff;
+  --color-slate-800: #2b2042;
+  --color-slate-700: #3d2e5c;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-slate-100);
+    letter-spacing: 0.01em;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Precision thin scrollbars tuned to active theme */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--color-well);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-slate-800);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-slate-700);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Legacy / 20-year-old PC ultra-light mode: eliminates GPU blur, shadows, and animations */
+html.ultra-light *,
+html.ultra-light *::before,
+html.ultra-light *::after {
+  animation: none !important;
+  transition: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}

@@ -1,0 +1,20 @@
+{
+  "appId": "com.mididirector.remote",
+  "appName": "Midi Director Remote",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true,
+    "allowNavigation": ["*"]
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#090E17"
+  },
+  "ios": {
+    "contentInset": "automatic",
+    "backgroundColor": "#090E17",
+    "preferredContentMode": "mobile"
+  }
+}
