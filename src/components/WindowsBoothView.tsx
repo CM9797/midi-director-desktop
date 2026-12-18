@@ -211,7 +211,7 @@ export const WindowsBoothView: React.FC<WindowsBoothViewProps> = ({
       {/* Built-In Desktop Auto-Updater (electron-updater) */}
       <AutoUpdateSettingsCard />
 
-      {/* Native Windows WinMM Virtual MIDI Driver (teVirtualMIDI) Status Indicator */}
+      {/* Native Windows WinMM Virtual MIDI Driver (teVirtualMIDI) — Real Un-Mocked Status */}
       <section className="rounded-xl border border-slate-800 bg-surface p-6 space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-800 pb-4">
           <div className="flex items-start gap-3">
@@ -219,31 +219,44 @@ export const WindowsBoothView: React.FC<WindowsBoothViewProps> = ({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-display text-base font-semibold text-slate-50">
-                  Native Windows Virtual MIDI Driver (WinMM / teVirtualMIDI)
+                  Native Windows Virtual MIDI Driver (WinMM / teVirtualMIDI64.dll)
                 </h2>
-                {virtualDriverInfo?.virtualDriverStatus === 'active' ? (
+                {virtualDriverInfo?.virtualDriverStatus === 'active' &&
+                virtualDriverInfo?.winmmVerification?.allVerified ? (
                   <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
                     <CheckCircle2 className="h-3 w-3" />
-                    ACTIVE
+                    ACTIVE (VERIFIED IN WINDOWS WINMM)
+                  </span>
+                ) : virtualDriverInfo?.virtualDriverStatus === 'handle_null' ? (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/50 bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-300">
+                    <AlertTriangle className="h-3 w-3" />
+                    FAILED TO SPAWN NATIVE PORT (HANDLE NULL)
+                  </span>
+                ) : virtualDriverInfo?.virtualDriverStatus === 'unverified_winmm' ? (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-300">
+                    <AlertTriangle className="h-3 w-3" />
+                    NOT VERIFIED IN WINDOWS WINMM
                   </span>
                 ) : virtualDriverInfo?.virtualDriverStatus === 'driver_not_installed' ? (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-300">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-300">
                     <AlertTriangle className="h-3 w-3" />
-                    DRIVER NOT INSTALLED · FALLBACK
+                    DLL LOAD / FFI ERROR · FALLBACK
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-well px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-300">
                     <AlertTriangle className="h-3 w-3 text-amber-400" />
-                    MISSING DLL · LOOPMIDI / JZZ FALLBACK
+                    {virtualDriverInfo?.statusLabel?.toUpperCase() || 'MISSING DLL · LOOPMIDI / JZZ FALLBACK'}
                   </span>
                 )}
               </div>
               <p className="mt-1 text-xs text-slate-400 max-w-2xl">
-                Automatically spawns system-wide{' '}
-                <span className="font-mono text-slate-200">Midi Director Out</span> and{' '}
-                <span className="font-mono text-slate-200">Midi Director In</span> virtual MIDI
-                endpoints on Windows so QLC+, WorshipTools Presenter, FL Studio, and Ableton connect
-                with zero separate loopMIDI setup.
+                Calls{' '}
+                <span className="font-mono text-slate-200">virtualMIDICreatePortEx2</span> in{' '}
+                <span className="font-mono text-slate-200">teVirtualMIDI64.dll</span> via koffi and
+                verifies both <span className="font-mono text-slate-200">Midi Director Out</span>{' '}
+                and <span className="font-mono text-slate-200">Midi Director In</span> inside
+                Windows&apos; real WinMM list via{' '}
+                <span className="font-mono text-slate-200">JZZ().info()</span>.
               </p>
             </div>
           </div>
@@ -255,97 +268,153 @@ export const WindowsBoothView: React.FC<WindowsBoothViewProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-well px-3 py-2 text-xs font-medium text-slate-300 hover:border-cyan-500/60 hover:text-cyan-300 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshingDriverStatus ? 'animate-spin' : ''}`} />
-            <span>Refresh Driver Status</span>
+            <span>Re-Verify WinMM</span>
           </button>
         </div>
 
-        {virtualDriverInfo?.portDiagnostics && virtualDriverInfo.portDiagnostics.length > 0 ? (
+        {/* Exact Native Handle & WinMM Verification Readout (zero hardcoded/simulated fallback ports) */}
+        {virtualDriverInfo?.portDiagnostics && virtualDriverInfo.portDiagnostics.length > 0 && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            {virtualDriverInfo.portDiagnostics.map((diag) => (
-              <div
-                key={diag.id}
-                className={`rounded-lg border p-3.5 flex items-start justify-between gap-3 ${
-                  diag.created
-                    ? 'border-emerald-500/35 bg-emerald-500/5'
-                    : 'border-amber-500/35 bg-amber-500/10'
-                }`}
-              >
-                <div className="space-y-1 min-w-0">
-                  <p
-                    className={`font-mono text-xs font-semibold truncate ${
-                      diag.created ? 'text-emerald-200' : 'text-amber-200'
-                    }`}
-                  >
-                    {diag.name}
-                  </p>
-                  <p className="text-[11px] text-slate-300 leading-relaxed">{diag.detail}</p>
-                </div>
-                <span
-                  className={`font-mono text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border shrink-0 ${
-                    diag.created
-                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                      : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+            {virtualDriverInfo.portDiagnostics.map((diag) => {
+              const verifiedOk = diag.created && diag.handleStatus === 'NON-NULL' && diag.winmmVerified;
+              return (
+                <div
+                  key={diag.id}
+                  className={`rounded-lg border p-3.5 flex items-start justify-between gap-3 ${
+                    verifiedOk
+                      ? 'border-emerald-500/35 bg-emerald-500/5'
+                      : diag.handleStatus === 'NULL'
+                      ? 'border-rose-500/40 bg-rose-500/10'
+                      : 'border-amber-500/35 bg-amber-500/10'
                   }`}
                 >
-                  {diag.handleStatus}
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : virtualDriverInfo?.virtualDriverStatus === 'active' ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            {(virtualDriverInfo.ports.length > 0
-              ? virtualDriverInfo.ports
-              : [
-                  { id: 'tevm-midi-director-out', name: 'Midi Director Out', direction: 'output' as const, connected: true },
-                  { id: 'tevm-midi-director-in', name: 'Midi Director In', direction: 'input' as const, connected: true },
-                ]
-            ).map((port) => (
-              <div
-                key={port.id}
-                className="rounded-lg border border-emerald-500/35 bg-emerald-500/5 p-3.5 flex items-start justify-between gap-3"
-              >
-                <div className="space-y-1 min-w-0">
-                  <p className="font-mono text-xs font-semibold text-emerald-200 truncate">
-                    {port.name}
-                  </p>
-                  <p className="text-[11px] text-slate-400 leading-relaxed">
-                    {port.direction === 'output'
-                      ? 'Visible as a standard MIDI Input inside QLC+, Presenter, FL Studio, and Ableton.'
-                      : 'Visible as a standard MIDI Output in Windows apps to route MIDI into Midi Director.'}
-                  </p>
+                  <div className="space-y-1 min-w-0">
+                    <p
+                      className={`font-mono text-xs font-semibold truncate ${
+                        verifiedOk
+                          ? 'text-emerald-200'
+                          : diag.handleStatus === 'NULL'
+                          ? 'text-rose-200'
+                          : 'text-amber-200'
+                      }`}
+                    >
+                      {diag.name}
+                    </p>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">{diag.detail}</p>
+                    {diag.handleHex && (
+                      <p className="font-mono text-[10px] text-slate-400">
+                        Handle: {diag.handleHex} · WinMM:{' '}
+                        {diag.winmmVerified ? 'VERIFIED' : 'NOT FOUND'}
+                      </p>
+                    )}
+                  </div>
+                  <span
+                    className={`font-mono text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border shrink-0 ${
+                      verifiedOk
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                        : diag.handleStatus === 'NULL'
+                        ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                        : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                    }`}
+                  >
+                    {verifiedOk ? 'WINMM OK' : diag.handleStatus}
+                  </span>
                 </div>
-                <span className="font-mono text-[10px] uppercase text-emerald-400 shrink-0">
-                  NON-NULL
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-4 text-xs space-y-1.5">
-            <p className="font-semibold text-amber-200">
-              {virtualDriverInfo?.virtualDriverStatus === 'driver_not_installed'
-                ? 'teVirtualMIDI Kernel Driver Not Initialized — Safe Fallback Active'
-                : 'teVirtualMIDI64.dll Not Loaded — Safe jzz / loopMIDI Fallback Active'}
-            </p>
-            <p className="text-[11px] leading-relaxed text-slate-300">
-              {virtualDriverInfo?.fallbackNote ||
-                'Midi Director is safely scanning existing loopMIDI and USB/DIN hardware ports via jzz. Ensure teVirtualMIDI64.dll is installed in C:\\Windows\\System32 or bundled in resources/drivers/.'}
-            </p>
+              );
+            })}
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-500 pt-1">
-          <span>
-            Status Flag:{' '}
-            <strong className="text-slate-300">
-              {virtualDriverInfo?.virtualDriverStatus || 'checking...'}
-            </strong>
-            {virtualDriverInfo?.driverVersion ? ` · v${virtualDriverInfo.driverVersion}` : ''}
-          </span>
-          <span className="truncate max-w-full">
-            DLL Path: {virtualDriverInfo?.dllPath || 'Not loaded (jzz / loopMIDI fallback)'}
-          </span>
+        {/* Exact Error / Failure Diagnostics Box (shown whenever not verified active) */}
+        {virtualDriverInfo &&
+          !(
+            virtualDriverInfo.virtualDriverStatus === 'active' &&
+            virtualDriverInfo.winmmVerification?.allVerified
+          ) && (
+            <div
+              className={`rounded-lg border p-4 text-xs space-y-2 ${
+                virtualDriverInfo.virtualDriverStatus === 'handle_null' ||
+                virtualDriverInfo.virtualDriverStatus === 'driver_not_installed'
+                  ? 'border-rose-500/40 bg-rose-500/10'
+                  : 'border-amber-500/35 bg-amber-500/10'
+              }`}
+            >
+              <p
+                className={`font-semibold ${
+                  virtualDriverInfo.virtualDriverStatus === 'handle_null' ||
+                  virtualDriverInfo.virtualDriverStatus === 'driver_not_installed'
+                    ? 'text-rose-200'
+                    : 'text-amber-200'
+                }`}
+              >
+                {virtualDriverInfo.statusLabel || 'Native Virtual MIDI Driver Not Active'}
+              </p>
+              {virtualDriverInfo.lastError && (
+                <p className="font-mono text-[11px] leading-relaxed text-slate-100 break-all bg-black/30 rounded px-2.5 py-1.5 border border-slate-800">
+                  {virtualDriverInfo.lastError}
+                </p>
+              )}
+              {virtualDriverInfo.fallbackNote && (
+                <p className="text-[11px] leading-relaxed text-slate-300">
+                  {virtualDriverInfo.fallbackNote}
+                </p>
+              )}
+            </div>
+          )}
+
+        {/* Live JZZ().info() WinMM Port List & Tested DLL Paths */}
+        <div className="rounded-lg border border-slate-800 bg-canvas p-3.5 space-y-2 text-[11px] font-mono text-slate-400">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Status:{' '}
+              <strong className="text-slate-200">
+                {virtualDriverInfo?.statusLabel || virtualDriverInfo?.virtualDriverStatus || 'checking...'}
+              </strong>
+              {virtualDriverInfo?.driverVersion ? ` · DLL v${virtualDriverInfo.driverVersion}` : ''}
+            </span>
+            <span className="truncate max-w-full">
+              DLL Loaded:{' '}
+              <strong className="text-slate-200">
+                {virtualDriverInfo?.dllPath || 'None'}
+              </strong>
+            </span>
+          </div>
+
+          {virtualDriverInfo?.testedPaths && virtualDriverInfo.testedPaths.length > 0 && (
+            <div className="border-t border-slate-800/80 pt-2 space-y-1">
+              <p className="text-[10px] uppercase tracking-wider text-slate-500">
+                Tested teVirtualMIDI64.dll Paths
+              </p>
+              {virtualDriverInfo.testedPaths.map((tp) => (
+                <div key={tp.path} className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="truncate text-slate-300">{tp.path}</span>
+                  <span className={tp.exists ? 'text-emerald-400 shrink-0' : 'text-slate-500 shrink-0'}>
+                    {tp.exists ? 'FOUND' : 'MISSING'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {virtualDriverInfo?.winmmVerification?.checked && (
+            <div className="border-t border-slate-800/80 pt-2 space-y-1">
+              <p className="text-[10px] uppercase tracking-wider text-slate-500">
+                JZZ().info() Real Windows WinMM Scan (Engine: {virtualDriverInfo.winmmVerification.jzzEngine})
+              </p>
+              <p className="text-slate-300 break-words">
+                Inputs ({virtualDriverInfo.winmmVerification.foundInputs.length}):{' '}
+                {virtualDriverInfo.winmmVerification.foundInputs.length > 0
+                  ? virtualDriverInfo.winmmVerification.foundInputs.join(', ')
+                  : 'None detected'}
+              </p>
+              <p className="text-slate-300 break-words">
+                Outputs ({virtualDriverInfo.winmmVerification.foundOutputs.length}):{' '}
+                {virtualDriverInfo.winmmVerification.foundOutputs.length > 0
+                  ? virtualDriverInfo.winmmVerification.foundOutputs.join(', ')
+                  : 'None detected'}
+              </p>
+            </div>
+          )}
         </div>
       </section>
 

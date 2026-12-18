@@ -329,7 +329,12 @@ export interface RtpMidiBridgeStateSnapshot {
   bonjourBroadcastName?: string;
 }
 
-export type VirtualDriverStatus = 'active' | 'missing_dll' | 'driver_not_installed';
+export type VirtualDriverStatus =
+  | 'active'
+  | 'handle_null'
+  | 'unverified_winmm'
+  | 'missing_dll'
+  | 'driver_not_installed';
 
 export interface VirtualPortDiagnostic {
   id: string;
@@ -337,15 +342,31 @@ export interface VirtualPortDiagnostic {
   direction: 'input' | 'output' | 'duplex';
   created: boolean;
   handleStatus: 'NON-NULL' | 'NULL';
+  handleHex?: string;
+  winmmVerified?: boolean;
   detail: string;
+}
+
+export interface VirtualMidiWinMmVerification {
+  checked: boolean;
+  jzzEngine: string;
+  allVerified: boolean;
+  foundInputs: string[];
+  foundOutputs: string[];
+  outPortInWinmm: boolean;
+  inPortInWinmm: boolean;
+  error?: string;
 }
 
 export interface VirtualMidiStatusSnapshot {
   virtualDriverStatus: VirtualDriverStatus;
+  statusLabel?: string;
   available: boolean;
   driverLoaded: boolean;
   driverVersion: string;
   dllPath: string | null;
+  testedPaths?: { path: string; exists: boolean }[];
+  lastError?: string | null;
   fallbackMode: 'none' | 'jzz-loopmidi';
   fallbackNote: string;
   ports: {
@@ -355,6 +376,7 @@ export interface VirtualMidiStatusSnapshot {
     connected: boolean;
   }[];
   portDiagnostics?: VirtualPortDiagnostic[];
+  winmmVerification?: VirtualMidiWinMmVerification;
 }
 
 export type UpdateCheckFrequency = 'startup' | 'hourly' | '6hours' | 'daily' | 'weekly' | 'manual';

@@ -240,19 +240,31 @@ export async function startMidiDirectorServer(options?: {
     }
   });
 
-  // Native Windows teVirtualMIDI status (browser preview returns safe missing_dll fallback)
+  // Native Windows teVirtualMIDI status (browser preview returns honest non-Windows status — never mocked active)
   app.get('/api/virtual-midi-status', (_req, res) => {
     res.json({
       virtualDriverStatus: 'missing_dll',
+      statusLabel: 'Windows Desktop Only (Not Running on WinMM)',
       available: false,
       driverLoaded: false,
       driverVersion: '',
       dllPath: null,
+      testedPaths: [],
+      lastError: 'Web preview runs outside Windows WinMM — launch the standalone Windows .exe to call teVirtualMIDI64.dll.',
       fallbackMode: 'jzz-loopmidi',
       fallbackNote:
         'Browser preview mode — native WinMM teVirtualMIDI virtual ports ("Midi Director Out" & "Midi Director In") activate inside the Windows desktop app.',
       ports: [],
       portDiagnostics: [],
+      winmmVerification: {
+        checked: false,
+        jzzEngine: 'web-preview',
+        allVerified: false,
+        foundInputs: [],
+        foundOutputs: [],
+        outPortInWinmm: false,
+        inPortInWinmm: false,
+      },
     });
   });
 

@@ -436,8 +436,130 @@ export class DesktopMidiBackend extends EventEmitter {
   }
 
   /**
+   * Queries Windows WinMM directly via `JZZ().refresh()` and `JZZ().info()` to verify
+   * that newly spawned native virtual ports genuinely appear in the OS MIDI port list.
+   * Never fabricates or caches simulated ports.
+   */
+  async verifyWinMmPortsViaJzz(
+    expectedPortNames: string[],
+    options?: { attempts?: number; delayMs?: number }
+  ): Promise<{
+    checked: boolean;
+    jzzEngine: string;
+    allVerified: boolean;
+    foundInputs: string[];
+    foundOutputs: string[];
+    matchedPorts: Record<string, boolean>;
+    error?: string;
+  }> {
+    const attempts = Math.max(1, options?.attempts ?? 3);
+    const delayMs = Math.max(50, options?.delayMs ?? 250);
+
+    const probeOnce = async () => {
+      let engine = this.jzzEngine;
+      if (!engine) {
+        const modName = 'jzz';
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const mod: any = await import(/* @vite-ignore */ modName);
+        const JZZFactory = mod?.default || mod;
+        if (typeof JZZFactory === 'function') {
+          engine = await Promise.race<JzzRoot | null>([
+            new Promise<JzzRoot | null>((resolve) => {
+              try {
+                const instance = JZZFactory({ sysex: true });
+                if (instance && typeof instance.and === 'function') {
+                  instance
+                    .and(function (this: JzzRoot) {
+                      resolve(this);
+                    })
+                    .or(() => resolve(null));
+                } else {
+                  resolve(instance || null);
+                }
+              } catch {
+                resolve(null);
+              }
+            }),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+          ]);
+          if (engine && typeof engine.info === 'function') {
+            this.jzzEngine = engine;
+          }
+        }
+      }
+
+      if (!engine || typeof engine.info !== 'function') {
+        return {
+          checked: true,
+          jzzEngine: 'unavailable',
+          allVerified: false,
+          foundInputs: [] as string[],
+          foundOutputs: [] as string[],
+          matchedPorts: Object.fromEntries(expectedPortNames.map((n) => [n, false])),
+          error: 'JZZ().info() returned no MIDI engine on this system.',
+        };
+      }
+
+      if (typeof engine.refresh === 'function') {
+        engine.refresh();
+      }
+      const info = engine.info();
+      const engineName = String(info?.engine || 'unknown');
+      const foundInputs = Array.isArray(info?.inputs)
+        ? info.inputs.map((p) => String(p?.name || '').trim()).filter(Boolean)
+        : [];
+      const foundOutputs = Array.isArray(info?.outputs)
+        ? info.outputs.map((p) => String(p?.name || '').trim()).filter(Boolean)
+        : [];
+
+      const allNamesLower = [...foundInputs, ...foundOutputs].map((n) => n.toLowerCase());
+      const matchedPorts: Record<string, boolean> = {};
+      for (const expected of expectedPortNames) {
+        const target = expected.toLowerCase();
+        matchedPorts[expected] = allNamesLower.some(
+          (actual) => actual === target || actual.includes(target)
+        );
+      }
+
+      const allVerified =
+        expectedPortNames.length > 0 && expectedPortNames.every((name) => matchedPorts[name]);
+
+      return {
+        checked: true,
+        jzzEngine: engineName,
+        allVerified,
+        foundInputs,
+        foundOutputs,
+        matchedPorts,
+        error: allVerified
+          ? undefined
+          : `Expected [${expectedPortNames.join(', ')}] in JZZ().info() (engine: ${engineName}); found ${foundInputs.length} input(s) and ${foundOutputs.length} output(s).`,
+      };
+    };
+
+    try {
+      let lastResult = await probeOnce();
+      for (let attempt = 1; attempt < attempts && !lastResult.allVerified; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        lastResult = await probeOnce();
+      }
+      return lastResult;
+    } catch (err: unknown) {
+      return {
+        checked: true,
+        jzzEngine: 'error',
+        allVerified: false,
+        foundInputs: [],
+        foundOutputs: [],
+        matchedPorts: Object.fromEntries(expectedPortNames.map((n) => [n, false])),
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  /**
    * Register a native OS-level virtual MIDI port (e.g. spawned via koffi + teVirtualMIDI)
-   * so it appears in Midi Director's port list and writes directly to the virtual port buffer.
+   * ONLY after both native pointer creation and WinMM verification succeed.
    */
   registerNativeVirtualEndpoint(
     options: {
@@ -476,6 +598,17 @@ export class DesktopMidiBackend extends EventEmitter {
 
     this.emit('ports', this.getStatus());
     return endpoint;
+  }
+
+  unregisterNativeVirtualEndpoint(id: string, name?: string): void {
+    this.virtualPorts.delete(id);
+    this.endpoints.delete(id);
+    this.openOutputs.delete(id);
+    this.openInputs.delete(id);
+    if (name) {
+      this.ownedVirtualPortNames.delete(name.toLowerCase());
+    }
+    this.emit('ports', this.getStatus());
   }
 
   /**

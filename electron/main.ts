@@ -426,7 +426,7 @@ async function startBuiltInDesktopServer(options: {
         return;
       }
 
-      // 1A-2. Native Windows teVirtualMIDI Virtual Driver Status (active | missing_dll | driver_not_installed)
+      // 1A-2. Native Windows teVirtualMIDI Virtual Driver Status (real, un-mocked)
       if (method === 'GET' && pathname === '/api/virtual-midi-status') {
         sendJsonResponse(
           res,
@@ -435,13 +435,26 @@ async function startBuiltInDesktopServer(options: {
             ? options.getVirtualMidiStatus()
             : {
                 virtualDriverStatus: 'missing_dll',
+                statusLabel: 'Virtual MIDI Driver Unavailable',
                 available: false,
                 driverLoaded: false,
                 driverVersion: '',
                 dllPath: null,
+                testedPaths: [],
+                lastError: 'Virtual MIDI driver status callback not registered.',
                 fallbackMode: 'jzz-loopmidi',
                 fallbackNote: 'Virtual MIDI driver status unavailable.',
                 ports: [],
+                portDiagnostics: [],
+                winmmVerification: {
+                  checked: false,
+                  jzzEngine: 'unavailable',
+                  allVerified: false,
+                  foundInputs: [],
+                  foundOutputs: [],
+                  outPortInWinmm: false,
+                  inPortInWinmm: false,
+                },
               }
         );
         return;
@@ -647,10 +660,9 @@ async function startBuiltInDesktopServer(options: {
 
 // =============================================================================
 // Native Windows WinMM Virtual MIDI Port Engine (`VirtualMidiDriver` via `koffi`)
-// Loads C:\Windows\System32\teVirtualMIDI64.dll first (fallback to resources/drivers/)
-// and spawns two system-wide Windows WinMM virtual MIDI ports on startup:
-//   1. "Midi Director Out" (MIDI Input inside QLC+, Presenter, FL Studio, Ableton)
-//   2. "Midi Director In"  (MIDI Output inside Windows booth apps)
+// Zero mocking: NEVER pushes hardcoded "Midi Director Out" / "Midi Director In"
+// unless BOTH `virtualMIDICreatePortEx2(...)` calls return real non-null native
+// pointers AND `JZZ().info()` verifies both ports in Windows' real WinMM list.
 // =============================================================================
 const TE_VM_MAX_SYSEX_LENGTH = 65535;
 const TE_VM_DEFAULT_FLAGS = 1; // TE_VM_FLAGS_PARSE_RX
@@ -660,7 +672,12 @@ const TE_VM_IN_PORT_ID = 'tevm-midi-director-in';
 const TE_VM_OUT_PORT_NAME = 'Midi Director Out';
 const TE_VM_IN_PORT_NAME = 'Midi Director In';
 
-type VirtualDriverStatus = 'active' | 'missing_dll' | 'driver_not_installed';
+type VirtualDriverStatus =
+  | 'active'
+  | 'handle_null'
+  | 'unverified_winmm'
+  | 'missing_dll'
+  | 'driver_not_installed';
 
 interface VirtualPortDiagnostic {
   id: string;
@@ -668,15 +685,31 @@ interface VirtualPortDiagnostic {
   direction: 'input' | 'output' | 'duplex';
   created: boolean;
   handleStatus: 'NON-NULL' | 'NULL';
+  handleHex?: string;
+  winmmVerified?: boolean;
   detail: string;
+}
+
+interface VirtualMidiWinMmVerification {
+  checked: boolean;
+  jzzEngine: string;
+  allVerified: boolean;
+  foundInputs: string[];
+  foundOutputs: string[];
+  outPortInWinmm: boolean;
+  inPortInWinmm: boolean;
+  error?: string;
 }
 
 interface VirtualMidiStatusPayload {
   virtualDriverStatus: VirtualDriverStatus;
+  statusLabel: string;
   available: boolean;
   driverLoaded: boolean;
   driverVersion: string;
   dllPath: string | null;
+  testedPaths: { path: string; exists: boolean }[];
+  lastError: string | null;
   fallbackMode: 'none' | 'jzz-loopmidi';
   fallbackNote: string;
   ports: {
@@ -686,6 +719,7 @@ interface VirtualMidiStatusPayload {
     connected: boolean;
   }[];
   portDiagnostics: VirtualPortDiagnostic[];
+  winmmVerification: VirtualMidiWinMmVerification;
 }
 
 interface TeVirtualMidiPortHandle {
@@ -693,6 +727,46 @@ interface TeVirtualMidiPortHandle {
   name: string;
   direction: 'input' | 'output' | 'duplex';
   handle: unknown;
+  handleHex: string;
+}
+
+const WIN32_ERROR_HINTS: Record<number, string> = {
+  2: 'ERROR_FILE_NOT_FOUND — teVirtualMIDI kernel driver service is not installed or not started',
+  3: 'ERROR_PATH_NOT_FOUND — teVirtualMIDI kernel device path not found (install teVirtualMIDISetup.exe)',
+  5: 'ERROR_ACCESS_DENIED — permission denied opening teVirtualMIDI kernel device',
+  87: 'ERROR_INVALID_PARAMETER — invalid port name or flags passed to virtualMIDICreatePortEx2',
+  183: 'ERROR_ALREADY_EXISTS — a virtual MIDI port with this exact name is already open',
+  1306: 'ERROR_REVISION_MISMATCH — teVirtualMIDI64.dll version does not match the installed kernel driver version',
+  1150: 'ERROR_OLD_WIN_VERSION — driver requires a newer Windows version',
+};
+
+function formatWin32Error(code: number): string {
+  if (!code) return 'Win32 GetLastError=0 (no Win32 error code set)';
+  const hint = WIN32_ERROR_HINTS[code];
+  return hint ? `Win32 Error ${code} (${hint})` : `Win32 Error ${code}`;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function inspectNativeHandle(koffi: any, handle: unknown): { valid: boolean; hex: string } {
+  if (handle === null || handle === undefined || handle === 0 || handle === 0n) {
+    return { valid: false, hex: '0x0 (NULL)' };
+  }
+  try {
+    if (koffi && typeof koffi.address === 'function') {
+      const addr = koffi.address(handle);
+      if (!addr || addr === 0 || addr === 0n) {
+        return { valid: false, hex: '0x0 (NULL)' };
+      }
+      return { valid: true, hex: `0x${BigInt(addr).toString(16)}` };
+    }
+  } catch {
+    // Fall back to string/truthy check if koffi.address is not supported on this pointer type
+  }
+  const str = String(handle);
+  if (str === '0' || str === '0x0' || str.toLowerCase() === 'null') {
+    return { valid: false, hex: '0x0 (NULL)' };
+  }
+  return { valid: true, hex: 'NON-NULL' };
 }
 
 class VirtualMidiDriver {
@@ -704,23 +778,43 @@ class VirtualMidiDriver {
   private virtualMIDIGetData: any = null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private virtualMIDIClosePort: any = null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private virtualMIDIGetVersion: any = null;
 
+  /** Only populated once BOTH handles are non-null AND verified in Windows WinMM via JZZ().info() */
   private ports = new Map<string, TeVirtualMidiPortHandle>();
+  /** Raw handles kept strictly for cleanup/re-verification if WinMM verification has not yet passed */
+  private pendingHandles: { out?: TeVirtualMidiPortHandle; in?: TeVirtualMidiPortHandle } = {};
+  private onIncomingMidiCb: ((portId: string, portName: string, bytes: number[]) => void) | null = null;
+  private rxLoopStarted = false;
+
   private portDiagnostics: VirtualPortDiagnostic[] = [];
   private status: VirtualDriverStatus = 'missing_dll';
+  private statusLabel = 'Not Initialized';
   private driverLoaded = false;
   private driverVersion = '';
   private dllPath: string | null = null;
+  private testedPaths: { path: string; exists: boolean }[] = [];
+  private lastError: string | null = null;
   private fallbackNote = '';
+  private winmmVerification: VirtualMidiWinMmVerification = {
+    checked: false,
+    jzzEngine: 'not-checked',
+    allVerified: false,
+    foundInputs: [],
+    foundOutputs: [],
+    outPortInWinmm: false,
+    inPortInWinmm: false,
+  };
   private closing = false;
 
   /**
-   * Resolves teVirtualMIDI64.dll in exact priority order:
-   *   1. C:\Windows\System32\teVirtualMIDI64.dll (system-installed WinMM kernel bridge FIRST)
-   *   2. path.join(process.resourcesPath, 'drivers', 'teVirtualMIDI64.dll') (packaged fallback)
-   *   3. path.join(__dirname, 'resources', 'drivers', 'teVirtualMIDI64.dll') / ../resources/drivers/ (dev fallback)
+   * Resolves teVirtualMIDI64.dll in exact priority order and records every path tested:
+   *   1. C:\Windows\System32\teVirtualMIDI64.dll (FIRST)
+   *   2. path.join(process.resourcesPath, 'drivers', 'teVirtualMIDI64.dll') (SECOND)
+   *   3. Local development resources/drivers/teVirtualMIDI64.dll fallback
    */
-  resolveDllPath(): string | null {
+  resolveDllPath(): { resolved: string | null; tested: { path: string; exists: boolean }[] } {
     const winRoot = process.env.SystemRoot || 'C:\\Windows';
     const resourcesRoot = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
 
@@ -734,25 +828,40 @@ class VirtualMidiDriver {
       path.resolve(__dirname, '../resources/drivers/teVirtualMIDI64.dll'),
     ];
 
+    const seen = new Set<string>();
+    const tested: { path: string; exists: boolean }[] = [];
+    let resolved: string | null = null;
+
     for (const candidate of candidates) {
+      const normalizedKey = candidate.toLowerCase();
+      if (seen.has(normalizedKey)) continue;
+      seen.add(normalizedKey);
+
+      let exists = false;
       try {
-        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-          return candidate;
-        }
+        exists = fs.existsSync(candidate) && fs.statSync(candidate).isFile();
       } catch {
-        // Ignore inaccessible candidate path and continue priority scan
+        exists = false;
+      }
+      tested.push({ path: candidate, exists });
+      if (exists && !resolved) {
+        resolved = candidate;
       }
     }
-    return null;
+
+    return { resolved, tested };
   }
 
   getStatus(): VirtualMidiStatusPayload {
     return {
       virtualDriverStatus: this.status,
-      available: this.status === 'active' && this.ports.size > 0,
+      statusLabel: this.statusLabel,
+      available: this.status === 'active' && this.ports.size === 2 && this.winmmVerification.allVerified,
       driverLoaded: this.driverLoaded,
       driverVersion: this.driverVersion,
       dllPath: this.dllPath,
+      testedPaths: this.testedPaths,
+      lastError: this.lastError,
       fallbackMode: this.status === 'active' ? 'none' : 'jzz-loopmidi',
       fallbackNote: this.fallbackNote,
       ports: Array.from(this.ports.values()).map((p) => ({
@@ -762,6 +871,7 @@ class VirtualMidiDriver {
         connected: true,
       })),
       portDiagnostics: this.portDiagnostics,
+      winmmVerification: this.winmmVerification,
     };
   }
 
@@ -774,12 +884,16 @@ class VirtualMidiDriver {
     portHandle: unknown,
     onIncomingMidi: (portId: string, portName: string, bytes: number[]) => void
   ) {
-    if (!this.virtualMIDIGetData || typeof this.virtualMIDIGetData.async !== 'function') {
+    if (this.rxLoopStarted || !this.virtualMIDIGetData || typeof this.virtualMIDIGetData.async !== 'function') {
       return;
     }
+    this.rxLoopStarted = true;
 
     const readNext = () => {
-      if (this.closing || this.status !== 'active') return;
+      if (this.closing || this.status !== 'active') {
+        this.rxLoopStarted = false;
+        return;
+      }
       const rxBuffer = new Uint8Array(TE_VM_MAX_SYSEX_LENGTH);
       const rxLength = new Uint32Array([TE_VM_MAX_SYSEX_LENGTH]);
 
@@ -789,7 +903,10 @@ class VirtualMidiDriver {
           rxBuffer,
           rxLength,
           (err: unknown, ok: boolean) => {
-            if (this.closing) return;
+            if (this.closing) {
+              this.rxLoopStarted = false;
+              return;
+            }
             if (!err && ok) {
               const count = Number(rxLength[0]) || 0;
               if (count > 0 && count <= TE_VM_MAX_SYSEX_LENGTH) {
@@ -801,39 +918,207 @@ class VirtualMidiDriver {
                 }
               }
               setImmediate(readNext);
+            } else {
+              this.rxLoopStarted = false;
             }
           }
         );
       } catch {
-        // Stop cleanly if handle closed
+        this.rxLoopStarted = false;
       }
     };
 
     setImmediate(readNext);
   }
 
+  private async verifyPendingOrActiveWithJzz(
+    outEntry: TeVirtualMidiPortHandle,
+    inEntry: TeVirtualMidiPortHandle
+  ): Promise<boolean> {
+    const verify = await desktopMidiBackend.verifyWinMmPortsViaJzz(
+      [TE_VM_OUT_PORT_NAME, TE_VM_IN_PORT_NAME],
+      { attempts: 3, delayMs: 250 }
+    );
+
+    const outInWinmm = Boolean(verify.matchedPorts[TE_VM_OUT_PORT_NAME]);
+    const inInWinmm = Boolean(verify.matchedPorts[TE_VM_IN_PORT_NAME]);
+
+    this.winmmVerification = {
+      checked: verify.checked,
+      jzzEngine: verify.jzzEngine,
+      allVerified: verify.allVerified,
+      foundInputs: verify.foundInputs,
+      foundOutputs: verify.foundOutputs,
+      outPortInWinmm: outInWinmm,
+      inPortInWinmm: inInWinmm,
+      error: verify.error,
+    };
+
+    if (verify.allVerified) {
+      this.ports.set(TE_VM_OUT_PORT_ID, outEntry);
+      this.ports.set(TE_VM_IN_PORT_ID, inEntry);
+      this.pendingHandles = {};
+
+      desktopMidiBackend.registerNativeVirtualEndpoint(
+        {
+          id: TE_VM_OUT_PORT_ID,
+          name: TE_VM_OUT_PORT_NAME,
+          shortName: TE_VM_OUT_PORT_NAME,
+          direction: 'output',
+        },
+        (bytes) => this.sendData(TE_VM_OUT_PORT_ID, bytes).sent
+      );
+      desktopMidiBackend.registerNativeVirtualEndpoint({
+        id: TE_VM_IN_PORT_ID,
+        name: TE_VM_IN_PORT_NAME,
+        shortName: TE_VM_IN_PORT_NAME,
+        direction: 'input',
+      });
+
+      this.status = 'active';
+      this.statusLabel = 'Active (Verified in Windows WinMM)';
+      this.lastError = null;
+      this.fallbackNote = '';
+      this.portDiagnostics = [
+        {
+          id: TE_VM_OUT_PORT_ID,
+          name: TE_VM_OUT_PORT_NAME,
+          direction: 'output',
+          created: true,
+          handleStatus: 'NON-NULL',
+          handleHex: outEntry.handleHex,
+          winmmVerified: true,
+          detail: `Verified in Windows WinMM via JZZ().info() (handle ${outEntry.handleHex}) — visible in QLC+, Presenter, FL Studio & Ableton.`,
+        },
+        {
+          id: TE_VM_IN_PORT_ID,
+          name: TE_VM_IN_PORT_NAME,
+          direction: 'input',
+          created: true,
+          handleStatus: 'NON-NULL',
+          handleHex: inEntry.handleHex,
+          winmmVerified: true,
+          detail: `Verified in Windows WinMM via JZZ().info() (handle ${inEntry.handleHex}) — visible as MIDI Output in local Windows apps.`,
+        },
+      ];
+
+      if (this.onIncomingMidiCb) {
+        this.startAsyncRxLoop(inEntry.handle, this.onIncomingMidiCb);
+      }
+
+      console.info(
+        `[VirtualMidiDriver] Active (Verified in Windows WinMM) via ${this.dllPath} (v${this.driverVersion}) — JZZ engine: ${verify.jzzEngine}`
+      );
+      return true;
+    }
+
+    // Handles exist, but JZZ().info() did NOT find both ports in Windows WinMM — DO NOT mark Active!
+    this.ports.clear();
+    this.pendingHandles = { out: outEntry, in: inEntry };
+    desktopMidiBackend.unregisterNativeVirtualEndpoint(TE_VM_OUT_PORT_ID, TE_VM_OUT_PORT_NAME);
+    desktopMidiBackend.unregisterNativeVirtualEndpoint(TE_VM_IN_PORT_ID, TE_VM_IN_PORT_NAME);
+
+    this.status = 'unverified_winmm';
+    this.statusLabel = 'Handle Created, Not Visible in Windows WinMM (JZZ Verification Failed)';
+    this.lastError =
+      verify.error ||
+      `JZZ().info() (engine: ${verify.jzzEngine}) did not find both "${TE_VM_OUT_PORT_NAME}" and "${TE_VM_IN_PORT_NAME}" in Windows WinMM.`;
+    this.fallbackNote =
+      'virtualMIDICreatePortEx2 returned handles, but JZZ().info() did not observe both ports in Windows WinMM yet. Ensure the teVirtualMIDI Windows kernel driver is installed and matches teVirtualMIDI64.dll.';
+    this.portDiagnostics = [
+      {
+        id: TE_VM_OUT_PORT_ID,
+        name: TE_VM_OUT_PORT_NAME,
+        direction: 'output',
+        created: outInWinmm,
+        handleStatus: 'NON-NULL',
+        handleHex: outEntry.handleHex,
+        winmmVerified: outInWinmm,
+        detail: outInWinmm
+          ? `Found in Windows WinMM via JZZ().info() (handle ${outEntry.handleHex}).`
+          : `Handle ${outEntry.handleHex} returned, but NOT found in JZZ().info() WinMM port list.`,
+      },
+      {
+        id: TE_VM_IN_PORT_ID,
+        name: TE_VM_IN_PORT_NAME,
+        direction: 'input',
+        created: inInWinmm,
+        handleStatus: 'NON-NULL',
+        handleHex: inEntry.handleHex,
+        winmmVerified: inInWinmm,
+        detail: inInWinmm
+          ? `Found in Windows WinMM via JZZ().info() (handle ${inEntry.handleHex}).`
+          : `Handle ${inEntry.handleHex} returned, but NOT found in JZZ().info() WinMM port list.`,
+      },
+    ];
+    console.warn(`[VirtualMidiDriver] ${this.statusLabel}: ${this.lastError}`);
+    return false;
+  }
+
+  /**
+   * Re-runs real JZZ().info() WinMM verification when user clicks "Refresh Driver Status".
+   * If handles were never created, re-attempts native initialization cleanly.
+   */
+  async reverifyStatus(): Promise<VirtualMidiStatusPayload> {
+    if (process.platform !== 'win32') {
+      return this.getStatus();
+    }
+
+    const activeOut = this.ports.get(TE_VM_OUT_PORT_ID) || this.pendingHandles.out;
+    const activeIn = this.ports.get(TE_VM_IN_PORT_ID) || this.pendingHandles.in;
+
+    if (activeOut && activeIn) {
+      await this.verifyPendingOrActiveWithJzz(activeOut, activeIn);
+      return this.getStatus();
+    }
+
+    if (this.onIncomingMidiCb) {
+      return this.init(this.onIncomingMidiCb);
+    }
+
+    return this.getStatus();
+  }
+
   async init(
     onIncomingMidi: (portId: string, portName: string, bytes: number[]) => void
   ): Promise<VirtualMidiStatusPayload> {
     this.closing = false;
+    this.onIncomingMidiCb = onIncomingMidi;
+    this.ports.clear();
     this.portDiagnostics = [];
+    this.lastError = null;
+    this.winmmVerification = {
+      checked: false,
+      jzzEngine: 'not-checked',
+      allVerified: false,
+      foundInputs: [],
+      foundOutputs: [],
+      outPortInWinmm: false,
+      inPortInWinmm: false,
+    };
 
     if (process.platform !== 'win32') {
       this.status = 'missing_dll';
+      this.statusLabel = 'Windows Only (teVirtualMIDI64.dll)';
       this.driverLoaded = false;
       this.dllPath = null;
+      this.testedPaths = [];
+      this.lastError = `Current OS is ${process.platform} — Windows WinMM teVirtualMIDI64.dll only loads on win32.`;
       this.fallbackNote =
         'Native Windows WinMM virtual MIDI ports (teVirtualMIDI64.dll) activate automatically on Windows; scanning available MIDI ports via jzz.';
       console.info(`[VirtualMidiDriver] ${this.fallbackNote}`);
       return this.getStatus();
     }
 
-    const resolvedPath = this.resolveDllPath();
+    const { resolved: resolvedPath, tested } = this.resolveDllPath();
     this.dllPath = resolvedPath;
+    this.testedPaths = tested;
 
     if (!resolvedPath) {
       this.status = 'missing_dll';
+      this.statusLabel = 'Missing teVirtualMIDI64.dll';
       this.driverLoaded = false;
+      this.lastError = `teVirtualMIDI64.dll not found in any tested path: ${tested.map((t) => t.path).join(' | ')}`;
       this.fallbackNote =
         'teVirtualMIDI64.dll was not found in C:\\Windows\\System32 or resources/drivers/. Falling back safely to existing loopMIDI / hardware MIDI ports via jzz.';
       this.portDiagnostics = [
@@ -843,7 +1128,9 @@ class VirtualMidiDriver {
           direction: 'output',
           created: false,
           handleStatus: 'NULL',
-          detail: 'DLL not found — skipped port creation',
+          handleHex: '0x0 (NULL)',
+          winmmVerified: false,
+          detail: 'DLL not found on disk — virtualMIDICreatePortEx2 was not called.',
         },
         {
           id: TE_VM_IN_PORT_ID,
@@ -851,10 +1138,12 @@ class VirtualMidiDriver {
           direction: 'input',
           created: false,
           handleStatus: 'NULL',
-          detail: 'DLL not found — skipped port creation',
+          handleHex: '0x0 (NULL)',
+          winmmVerified: false,
+          detail: 'DLL not found on disk — virtualMIDICreatePortEx2 was not called.',
         },
       ];
-      console.warn(`[VirtualMidiDriver] ${this.fallbackNote}`);
+      console.warn(`[VirtualMidiDriver] ${this.lastError}`);
       desktopMidiBackend.scanPortsSilently();
       return this.getStatus();
     }
@@ -866,6 +1155,16 @@ class VirtualMidiDriver {
       const koffi = koffiMod?.default || koffiMod;
       if (!koffi || typeof koffi.load !== 'function') {
         throw new Error('koffi FFI runtime is unavailable');
+      }
+
+      // Optional kernel32 GetLastError() binding for exact Win32 failure codes when handles are NULL
+      let getWin32LastError = (): number => 0;
+      try {
+        const kernel32 = koffi.load('kernel32.dll');
+        const getLastErrorFn = kernel32.func('uint32_t __stdcall GetLastError()');
+        getWin32LastError = () => Number(getLastErrorFn()) || 0;
+      } catch {
+        // Ignore if kernel32 binding unavailable
       }
 
       const lib = koffi.load(resolvedPath);
@@ -881,18 +1180,19 @@ class VirtualMidiDriver {
         'bool __stdcall virtualMIDIGetData(void* midiPort, uint8_t* midiDataBytes, uint32_t* length)'
       );
       const virtualMIDIClosePort = lib.func('void __stdcall virtualMIDIClosePort(void* midiPort)');
+      const virtualMIDIGetVersion = lib.func(
+        'str16 __stdcall virtualMIDIGetVersion(uint16_t* major, uint16_t* minor, uint16_t* release, uint16_t* build)'
+      );
 
       this.virtualMIDICreatePortEx2 = virtualMIDICreatePortEx2;
       this.virtualMIDISendData = virtualMIDISendData;
       this.virtualMIDIGetData = virtualMIDIGetData;
       this.virtualMIDIClosePort = virtualMIDIClosePort;
+      this.virtualMIDIGetVersion = virtualMIDIGetVersion;
       this.driverLoaded = true;
 
-      // Optional driver version probe
+      // Read exact native DLL version via virtualMIDIGetVersion
       try {
-        const virtualMIDIGetVersion = lib.func(
-          'str16 __stdcall virtualMIDIGetVersion(uint16_t* major, uint16_t* minor, uint16_t* release, uint16_t* build)'
-        );
         const maj = new Uint16Array(1);
         const min = new Uint16Array(1);
         const rel = new Uint16Array(1);
@@ -902,11 +1202,12 @@ class VirtualMidiDriver {
           typeof verStr === 'string' && verStr.trim()
             ? verStr.trim()
             : `${maj[0]}.${min[0]}.${rel[0]}.${bld[0]}`;
-      } catch {
-        this.driverVersion = 'loaded';
+      } catch (verErr: unknown) {
+        const verMsg = verErr instanceof Error ? verErr.message : String(verErr);
+        this.driverVersion = `version-probe-failed (${verMsg})`;
       }
 
-      // 1. Spawn "Midi Director Out" with (portName, null, 0, 65535, 1)
+      // 1. Spawn "Midi Director Out" with exact arguments: ('Midi Director Out', null, 0, 65535, 1)
       const outHandle = virtualMIDICreatePortEx2(
         TE_VM_OUT_PORT_NAME,
         null,
@@ -914,44 +1215,10 @@ class VirtualMidiDriver {
         TE_VM_MAX_SYSEX_LENGTH,
         TE_VM_DEFAULT_FLAGS
       );
-      if (outHandle) {
-        this.ports.set(TE_VM_OUT_PORT_ID, {
-          id: TE_VM_OUT_PORT_ID,
-          name: TE_VM_OUT_PORT_NAME,
-          direction: 'output',
-          handle: outHandle,
-        });
-        desktopMidiBackend.registerNativeVirtualEndpoint(
-          {
-            id: TE_VM_OUT_PORT_ID,
-            name: TE_VM_OUT_PORT_NAME,
-            shortName: TE_VM_OUT_PORT_NAME,
-            direction: 'output',
-          },
-          (bytes) => this.sendData(TE_VM_OUT_PORT_ID, bytes).sent
-        );
-        this.portDiagnostics.push({
-          id: TE_VM_OUT_PORT_ID,
-          name: TE_VM_OUT_PORT_NAME,
-          direction: 'output',
-          created: true,
-          handleStatus: 'NON-NULL',
-          detail: 'WinMM handle created — visible as MIDI Input in QLC+, Presenter, FL Studio & Ableton',
-        });
-        console.info(`[VirtualMidiDriver] "${TE_VM_OUT_PORT_NAME}" handle: NON-NULL (active)`);
-      } else {
-        this.portDiagnostics.push({
-          id: TE_VM_OUT_PORT_ID,
-          name: TE_VM_OUT_PORT_NAME,
-          direction: 'output',
-          created: false,
-          handleStatus: 'NULL',
-          detail: 'virtualMIDICreatePortEx2 returned NULL (kernel driver not running or port name already in use)',
-        });
-        console.warn(`[VirtualMidiDriver] "${TE_VM_OUT_PORT_NAME}" handle: NULL`);
-      }
+      const outPtr = inspectNativeHandle(koffi, outHandle);
+      const outWin32Err = outPtr.valid ? 0 : getWin32LastError();
 
-      // 2. Spawn "Midi Director In" with (portName, null, 0, 65535, 1)
+      // 2. Spawn "Midi Director In" with exact arguments: ('Midi Director In', null, 0, 65535, 1)
       const inHandle = virtualMIDICreatePortEx2(
         TE_VM_IN_PORT_NAME,
         null,
@@ -959,61 +1226,107 @@ class VirtualMidiDriver {
         TE_VM_MAX_SYSEX_LENGTH,
         TE_VM_DEFAULT_FLAGS
       );
-      if (inHandle) {
-        this.ports.set(TE_VM_IN_PORT_ID, {
-          id: TE_VM_IN_PORT_ID,
-          name: TE_VM_IN_PORT_NAME,
-          direction: 'input',
-          handle: inHandle,
-        });
-        desktopMidiBackend.registerNativeVirtualEndpoint({
-          id: TE_VM_IN_PORT_ID,
-          name: TE_VM_IN_PORT_NAME,
-          shortName: TE_VM_IN_PORT_NAME,
-          direction: 'input',
-        });
-        this.portDiagnostics.push({
-          id: TE_VM_IN_PORT_ID,
-          name: TE_VM_IN_PORT_NAME,
-          direction: 'input',
-          created: true,
-          handleStatus: 'NON-NULL',
-          detail: 'WinMM handle created — visible as MIDI Output in Windows apps (async RX active)',
-        });
-        console.info(`[VirtualMidiDriver] "${TE_VM_IN_PORT_NAME}" handle: NON-NULL (active)`);
-      } else {
-        this.portDiagnostics.push({
-          id: TE_VM_IN_PORT_ID,
-          name: TE_VM_IN_PORT_NAME,
-          direction: 'input',
-          created: false,
-          handleStatus: 'NULL',
-          detail: 'virtualMIDICreatePortEx2 returned NULL (kernel driver not running or port name already in use)',
-        });
-        console.warn(`[VirtualMidiDriver] "${TE_VM_IN_PORT_NAME}" handle: NULL`);
+      const inPtr = inspectNativeHandle(koffi, inHandle);
+      const inWin32Err = inPtr.valid ? 0 : getWin32LastError();
+
+      // Strict un-mocked check: if EITHER handle is null or 0, fail clearly and NEVER push fake ports!
+      if (!outPtr.valid || !inPtr.valid) {
+        if (outPtr.valid && outHandle) {
+          try {
+            virtualMIDIClosePort(outHandle);
+          } catch {
+            // ignore partial close error
+          }
+        }
+        if (inPtr.valid && inHandle) {
+          try {
+            virtualMIDIClosePort(inHandle);
+          } catch {
+            // ignore partial close error
+          }
+        }
+
+        const errParts: string[] = [];
+        if (!outPtr.valid) errParts.push(`"${TE_VM_OUT_PORT_NAME}" -> NULL (${formatWin32Error(outWin32Err)})`);
+        if (!inPtr.valid) errParts.push(`"${TE_VM_IN_PORT_NAME}" -> NULL (${formatWin32Error(inWin32Err)})`);
+
+        this.status = 'handle_null';
+        this.statusLabel = 'Failed to Spawn Native Port (Handle Null)';
+        this.lastError = `Loaded ${resolvedPath} (v${this.driverVersion}), but virtualMIDICreatePortEx2 returned NULL: ${errParts.join('; ')}`;
+        this.fallbackNote =
+          'teVirtualMIDI64.dll loaded, but Windows could not spawn one or both native WinMM virtual ports. Ensure the teVirtualMIDI kernel driver (teVirtualMIDISetup.exe) is installed and matches this DLL, or use existing loopMIDI ports via jzz.';
+        this.portDiagnostics = [
+          {
+            id: TE_VM_OUT_PORT_ID,
+            name: TE_VM_OUT_PORT_NAME,
+            direction: 'output',
+            created: false,
+            handleStatus: outPtr.valid ? 'NON-NULL' : 'NULL',
+            handleHex: outPtr.hex,
+            winmmVerified: false,
+            detail: outPtr.valid
+              ? `Returned ${outPtr.hex}, but closed because "${TE_VM_IN_PORT_NAME}" returned NULL.`
+              : `virtualMIDICreatePortEx2 returned NULL — ${formatWin32Error(outWin32Err)}.`,
+          },
+          {
+            id: TE_VM_IN_PORT_ID,
+            name: TE_VM_IN_PORT_NAME,
+            direction: 'input',
+            created: false,
+            handleStatus: inPtr.valid ? 'NON-NULL' : 'NULL',
+            handleHex: inPtr.hex,
+            winmmVerified: false,
+            detail: inPtr.valid
+              ? `Returned ${inPtr.hex}, but closed because "${TE_VM_OUT_PORT_NAME}" returned NULL.`
+              : `virtualMIDICreatePortEx2 returned NULL — ${formatWin32Error(inWin32Err)}.`,
+          },
+        ];
+
+        // Also capture current real JZZ().info() snapshot for debugging visibility
+        const jzzSnap = await desktopMidiBackend.verifyWinMmPortsViaJzz(
+          [TE_VM_OUT_PORT_NAME, TE_VM_IN_PORT_NAME],
+          { attempts: 1 }
+        );
+        this.winmmVerification = {
+          checked: jzzSnap.checked,
+          jzzEngine: jzzSnap.jzzEngine,
+          allVerified: false,
+          foundInputs: jzzSnap.foundInputs,
+          foundOutputs: jzzSnap.foundOutputs,
+          outPortInWinmm: Boolean(jzzSnap.matchedPorts[TE_VM_OUT_PORT_NAME]),
+          inPortInWinmm: Boolean(jzzSnap.matchedPorts[TE_VM_IN_PORT_NAME]),
+          error: jzzSnap.error,
+        };
+
+        console.warn(`[VirtualMidiDriver] ${this.statusLabel}: ${this.lastError}`);
+        desktopMidiBackend.scanPortsSilently();
+        return this.getStatus();
       }
 
-      if (this.ports.size > 0) {
-        this.status = 'active';
-        this.fallbackNote = '';
-        if (inHandle) {
-          this.startAsyncRxLoop(inHandle, onIncomingMidi);
-        }
-        console.info(
-          `[VirtualMidiDriver] Active (${this.driverVersion}) via ${resolvedPath} — ${this.ports.size}/2 WinMM virtual ports spawned.`
-        );
-      } else {
-        this.status = 'driver_not_installed';
-        this.fallbackNote =
-          'teVirtualMIDI64.dll loaded, but virtualMIDICreatePortEx2 returned NULL for both ports. Ensure the teVirtualMIDI Windows kernel driver is installed (teVirtualMIDISetup.exe) or use existing loopMIDI ports via jzz.';
-        console.warn(`[VirtualMidiDriver] ${this.fallbackNote}`);
-        desktopMidiBackend.scanPortsSilently();
-      }
+      // Both native handles are real non-null pointers — now verify via JZZ().info() in real Windows WinMM!
+      const outEntry: TeVirtualMidiPortHandle = {
+        id: TE_VM_OUT_PORT_ID,
+        name: TE_VM_OUT_PORT_NAME,
+        direction: 'output',
+        handle: outHandle,
+        handleHex: outPtr.hex,
+      };
+      const inEntry: TeVirtualMidiPortHandle = {
+        id: TE_VM_IN_PORT_ID,
+        name: TE_VM_IN_PORT_NAME,
+        direction: 'input',
+        handle: inHandle,
+        handleHex: inPtr.hex,
+      };
+
+      await this.verifyPendingOrActiveWithJzz(outEntry, inEntry);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.status = 'driver_not_installed';
+      this.statusLabel = 'Failed to Spawn Native Port (DLL Load / FFI Error)';
       this.driverLoaded = false;
-      this.fallbackNote = `teVirtualMIDI kernel driver could not be initialized (${msg}). Falling back safely to existing loopMIDI / hardware MIDI ports via jzz.`;
+      this.lastError = `Failed loading/calling ${resolvedPath}: ${msg}`;
+      this.fallbackNote = `teVirtualMIDI64.dll threw an exception (${msg}). Falling back safely to existing loopMIDI / hardware MIDI ports via jzz.`;
       this.portDiagnostics = [
         {
           id: TE_VM_OUT_PORT_ID,
@@ -1021,7 +1334,9 @@ class VirtualMidiDriver {
           direction: 'output',
           created: false,
           handleStatus: 'NULL',
-          detail: `Initialization error: ${msg}`,
+          handleHex: '0x0 (NULL)',
+          winmmVerified: false,
+          detail: `Exception: ${msg}`,
         },
         {
           id: TE_VM_IN_PORT_ID,
@@ -1029,10 +1344,12 @@ class VirtualMidiDriver {
           direction: 'input',
           created: false,
           handleStatus: 'NULL',
-          detail: `Initialization error: ${msg}`,
+          handleHex: '0x0 (NULL)',
+          winmmVerified: false,
+          detail: `Exception: ${msg}`,
         },
       ];
-      console.warn(`[VirtualMidiDriver] ${this.fallbackNote}`);
+      console.warn(`[VirtualMidiDriver] ${this.lastError}`);
       desktopMidiBackend.scanPortsSilently();
     }
 
@@ -1062,9 +1379,6 @@ class VirtualMidiDriver {
     if (!target && (lower.includes('midi director out') || lower.includes('midi director -> booth'))) {
       target = this.ports.get(TE_VM_OUT_PORT_ID) || null;
     }
-    if (!target) {
-      target = this.ports.get(TE_VM_OUT_PORT_ID) || null;
-    }
     if (!target || !target.handle || target.direction === 'input') {
       return { sent: false, measuredLatencyMs: 0 };
     }
@@ -1083,16 +1397,25 @@ class VirtualMidiDriver {
 
   closeAll() {
     this.closing = true;
-    for (const entry of this.ports.values()) {
+    const toClose: unknown[] = [
+      ...Array.from(this.ports.values()).map((e) => e.handle),
+      this.pendingHandles.out?.handle,
+      this.pendingHandles.in?.handle,
+    ];
+    const closedSet = new Set<unknown>();
+    for (const handle of toClose) {
+      if (!handle || closedSet.has(handle)) continue;
+      closedSet.add(handle);
       try {
-        if (entry.handle && this.virtualMIDIClosePort) {
-          this.virtualMIDIClosePort(entry.handle);
+        if (this.virtualMIDIClosePort) {
+          this.virtualMIDIClosePort(handle);
         }
       } catch {
         // ignore close errors on shutdown
       }
     }
     this.ports.clear();
+    this.pendingHandles = {};
   }
 }
 
@@ -1641,7 +1964,16 @@ async function bootElectronDesktop() {
     mainWindow?.hide();
     return true;
   });
-  ipcMain.handle('midi-director:get-virtual-midi-status', () => virtualMidiDriver.getStatus());
+  ipcMain.handle('midi-director:get-virtual-midi-status', async () => {
+    const status = await virtualMidiDriver.reverifyStatus();
+    if (status.virtualDriverStatus === 'active') {
+      unifiedRoutingEngine.setVirtualMidiSender((portIdOrName, bytes) =>
+        virtualMidiDriver.sendData(portIdOrName, bytes)
+      );
+    }
+    sendToRenderer('midi-director:virtual-midi-status', status);
+    return status;
+  });
 
   // Module 1: jzz Local, DIN & USB MIDI Ports
   ipcMain.handle('midi-director:get-midi-ports', () => desktopMidiBackend.getStatus());
